@@ -29,8 +29,9 @@ Example:
 
 ## Reading
 
-- `GET {{PUBLIC_URL}}/api/notes` lists notes: `{ notes: [{ path, title, mtime, size, url }] }`.
-- `GET {{PUBLIC_URL}}/api/notes/<path>` returns `{ path, title, markdown, mtime, size, versions, url }`. Add `?v=<version id>` for an old version.
+- `GET {{PUBLIC_URL}}/api/notes` lists notes: `{ notes: [{ path, title, tags, mtime, size, url }] }`. `?tag=<tag>` keeps the notes with that tag.
+- `GET {{PUBLIC_URL}}/api/notes/<path>` returns `{ path, title, tags, markdown, mtime, size, versions, url }`. Add `?v=<version id>` for an old version.
+- `GET {{PUBLIC_URL}}/api/tags` returns `{ tags: [{ tag, count }] }`, every tag in use, most used first.
 - `GET {{PUBLIC_URL}}/api/notes/<path>/versions` returns `{ path, versions: [{ id, n, size }] }`, newest first.
 - `GET {{PUBLIC_URL}}/raw/<path>` returns the Markdown as `text/markdown`.
 - `GET {{PUBLIC_URL}}/export?path=<path>&path=<path>` returns a `.zip` (`application/zip`) of the named notes' Markdown with their folder layout kept; Mermaid blocks are in the Markdown as written. Omit `path` to get every note. `404` if any named note does not exist.
@@ -53,7 +54,7 @@ A note can be published somewhere else too (a Confluence page, a shared doc). Th
 
 - `GET {{PUBLIC_URL}}/api/search?q=<words>&limit=<n>` finds notes by title, text, path and short-link slug. No token needed. `limit` defaults to 25, at most 100.
 - Every word has to appear in the note, in any order; `"a quoted phrase"` has to appear as written. Words match as themselves, as the start of a longer word, inside one, or within a typo or two (longer words only). Title matches rank above path and slug, then text.
-- Response: `{ query, total, results: [{ path, slug, title, state, changed, openComments, mtime, score, snippet, highlights, url, pathUrl }] }`. `snippet` is plain text around the best match and `highlights` are `[start, end]` offsets into it. `total` can exceed the number of results returned. `state` is the review state described below.
+- Response: `{ query, total, results: [{ path, slug, title, tags, state, changed, openComments, mtime, score, snippet, highlights, url, pathUrl }] }`. `snippet` is plain text around the best match and `highlights` are `[start, end]` offsets into it. `total` can exceed the number of results returned. `state` is the review state described below.
 - `GET {{PUBLIC_URL}}/search?q=<words>` is the page for people; opening a result from it highlights the matches.
 
 ## Review comments
@@ -94,7 +95,7 @@ Notes under `_probe/` are monitoring fixtures and never appear in the queue or i
 - `refining`: they have read it and sent it back for more work. Check its open comments and new query results. Adding a comment (or a slop flag) or attaching a query result to a note on its current text puts it here from `review` or `settled`; resolving comments does not change the state.
 - `settled`: they consider it done.
 
-- `GET {{PUBLIC_URL}}/api/review` returns `{ counts: { review, refining, settled }, notes: [{ path, slug, title, state, changed, reviewedAt, reviewedVersion, versions, openComments, newResults, mtime, url, pathUrl }] }`. `?state=review|refining|settled` filters. `newResults` counts query results attached since the latest publish. This answers "what is still waiting on the reviewer, and what is waiting on me".
+- `GET {{PUBLIC_URL}}/api/review` returns `{ counts: { review, refining, settled }, notes: [{ path, slug, title, state, changed, reviewedAt, reviewedVersion, versions, openComments, newResults, tags, summary, words, mtime, url, pathUrl }] }`. `?state=review|refining|settled` filters, and `?tag=<tag>` keeps the notes with that tag (the counts follow it). `summary` is the note's first paragraph as plain text. `newResults` counts query results attached since the latest publish. This answers "what is still waiting on the reviewer, and what is waiting on me".
 - `GET {{PUBLIC_URL}}/api/notes/<path>/review` returns one note's `{ path, state, changed, reviewedAt, reviewedVersion }`. `reviewedVersion` is the version they last reviewed, so `GET .../api/notes/<path>?v=<reviewedVersion>` is what they saw before your change.
 - `PATCH {{PUBLIC_URL}}/api/notes/<path>/review` with `{ "action": "reviewed" | "settle" | "reset" }` records a decision. Settling is the reviewer's call: do not settle a note yourself.
 - `POST {{PUBLIC_URL}}/api/review/bulk` with `{ "action": "reviewed" | "settle" | "reset", "paths": ["a.md", "b.md"] }` records the same decision for several notes at once and returns `{ action, notes: [{ path, state, changed, reviewedAt, reviewedVersion }] }`. If any path is not a note, the answer is `404` and nothing changes. The same rule applies: do not settle notes yourself.
@@ -106,6 +107,19 @@ Typical loop: publish, the note appears under `review`; the reviewer comments an
 ## Markdown that renders well
 
 GitHub-flavoured Markdown: headings, tables, fenced code with a language, task lists, strikethrough, footnotes, autolinks. Fenced ```` ```mermaid ```` blocks render as diagrams. `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` and `> [!CAUTION]` blockquotes render as panels. Start a note with a single `# Title` line; it becomes the page title and the title in listings.
+
+### Tags
+
+Tag a note with front matter as the very first lines of the Markdown, above the title:
+
+```
+---
+tags: [kql, incident]
+---
+# Title
+```
+
+`tags:` also takes a list of `- tag` lines. Tags are lowercased, a leading `#` is dropped and spaces become hyphens; up to 20, each 1 to 40 characters of `a-z`, `0-9`, `_ . / -`. Only `tags` is read; other keys are kept and ignored. The front matter is part of the note, so it is versioned and a change to it re-queues the note like any edit. It is never shown in the page or included when the note is copied. Reuse existing tags where they fit: `GET {{PUBLIC_URL}}/api/tags` lists them.
 
 ## Source
 

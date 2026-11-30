@@ -78,12 +78,29 @@ or Cmd/Ctrl+K to search from any note.
   and the review state, and opening one highlights the matches. No index or
   database: notes are tokenized once and re-read only when they change.
   `GET /api/search?q=` (or `clipmark search`) does the same for agents.
+- **Tags.** Front matter at the top of a note tags it, and is never shown or
+  copied:
+
+  ```
+  ---
+  tags: [kql, incident]
+  ---
+  ```
+
+  Tags show above the note and on its card, each in its own colour, and the
+  sidebar lists them with counts. `GET /api/tags` lists them for agents, and
+  `?tag=` filters `/api/notes` and `/api/review`.
+- **Three panes.** On a wide screen the sidebar (review views, folders, tags),
+  the notes in the chosen view as cards (first paragraph, age, length, tags)
+  and the note you are reading sit side by side. Narrower screens drop the
+  sidebar, then the list, from a note page.
 - **Review queue.** The home page lists what is still **to review**, what
-  you have read and sent back (**refining**) and what is **settled**. Open a
+  you have read and sent back (**refining**) and what is **settled**, one view
+  at a time from the sidebar. Open a
   note and choose **Keep refining** or **Settle**; opening alone changes
   nothing. Settling takes you back to the queue. Tick several notes in the
-  queue to settle them together, and type in the box at the top to narrow the
-  queue to the notes that match. Adding a comment to a note that is waiting or settled moves it to
+  queue to settle them together, and type in the sidebar's search box to
+  narrow the list to the notes that match. Adding a comment to a note that is waiting or settled moves it to
   refining, since a comment means it needs more work. A new publish drops a reviewed or settled note back into the queue
   marked "changed since you read it", with a **diff** against the version you
   reviewed, as rendered blocks, unified or side by side. The note page itself

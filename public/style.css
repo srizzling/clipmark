@@ -282,8 +282,8 @@ body.note .markdown-body pre { font-size: 0.88em; }
 .readbar .crumbs .sep { color: var(--muted); margin: 0 0.35rem; }
 .readbar .crumbs .title { font-weight: 600; transition: opacity 0.15s ease; }
 /* The note's own heading is right below; the bar names it once that has scrolled away. */
-.readbar.quiet-title .crumbs .title { opacity: 0; }
-.readbar.quiet-title .crumbs .sep { visibility: hidden; }
+.readbar.quiet-title .crumbs .title, .readbar.quiet-title .crumbs .sep { display: none; }
+.readbar .menu > summary { white-space: nowrap; }
 .pill[hidden] { display: none; }
 .readbar .spacer { flex: 1; min-width: 0.5rem; }
 .readbar button, .readbar summary { font-size: 0.85rem; }
@@ -358,6 +358,90 @@ body.note .query-results .result-add:hover, body.note .query-results .result-add
 body.note .query-results .result-add:hover .muted, body.note .query-results .result-add:focus .muted, body.note .query-results .result-add.over .muted { opacity: 1; }
 body.note .query-results .result-add:focus, body.note .query-results .result-add.over { border-color: var(--accent); }
 
+/* ------------------------------------------------------------------ shell
+   Sidebar | cards | reader. The side panes stay put; the reader scrolls with
+   the page, so its bar can tuck away on scroll like a plain note page. */
+.shell { display: grid; grid-template-columns: 15rem 22rem minmax(0, 1fr); min-height: 100vh; }
+.shell > .sidebar, .shell > .list { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; overscroll-behavior: contain; }
+.shell > .reader { min-width: 0; }
+.shell .pick-one { display: grid; place-items: center; height: 100vh; font-size: 0.95rem; }
+
+.sidebar { padding: 0.9rem 0.7rem 1.5rem; background: var(--bar); border-right: 1px solid var(--border); font-size: 0.9rem; }
+.sidebar .brand { display: block; padding: 0.2rem 0.5rem 0.7rem; font-weight: 700; font-size: 1rem; color: var(--fg); text-decoration: none; }
+.sidebar .find input { width: 100%; padding: 0.4rem 0.6rem; border-radius: 8px; font-size: 0.85rem; }
+.sidebar ul { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+.sidebar li a { display: flex; align-items: center; gap: 0.55rem; padding: 0.38rem 0.55rem; border-radius: 7px; color: var(--fg); text-decoration: none; }
+.sidebar li a:hover { background: var(--code-bg); }
+.sidebar li a.on { background: var(--code-bg); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); }
+.sidebar li a .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar ul.folders li a { padding-left: calc(0.55rem + var(--depth, 0) * 0.9rem); }
+.sidebar li a .n { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.sidebar .group { margin: 1.3rem 0.55rem 0; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.sidebar .foot { margin: 1.6rem 0.55rem 0; font-size: 0.8rem; color: var(--muted); }
+.sidebar .foot a { color: var(--muted); }
+
+.dot { display: inline-block; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--tag, var(--muted)); }
+.dot.state-review { background: #d4a72c; }
+.dot.state-refining { background: var(--accent); }
+.dot.state-settled { background: #2da44e; }
+
+/* Tags: one colour per name, the same everywhere. */
+.t0 { --tag: #d97706; } .t1 { --tag: #2563eb; } .t2 { --tag: #059669; } .t3 { --tag: #7c3aed; }
+.t4 { --tag: #db2777; } .t5 { --tag: #0891b2; } .t6 { --tag: #a16207; } .t7 { --tag: #dc2626; }
+@media (prefers-color-scheme: dark) {
+  .t0 { --tag: #f59e0b; } .t1 { --tag: #60a5fa; } .t2 { --tag: #34d399; } .t3 { --tag: #a78bfa; }
+  .t4 { --tag: #f472b6; } .t5 { --tag: #22d3ee; } .t6 { --tag: #facc15; } .t7 { --tag: #f87171; }
+}
+.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 6px; font-size: 0.78rem; font-weight: 500; text-decoration: none; color: var(--tag);
+  background: color-mix(in srgb, var(--tag) 12%, transparent); border: 1px solid color-mix(in srgb, var(--tag) 35%, transparent); }
+a.tag:hover { background: color-mix(in srgb, var(--tag) 20%, transparent); }
+.note-tags { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0 0 0.8rem; }
+
+.list { padding: 0 0.8rem 5rem; border-right: 1px solid var(--border); }
+.listhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 0.5rem; padding: 0.95rem 0.3rem 0.6rem; background: var(--bg); }
+.listhead h1 { margin: 0; font-size: 1.15rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listhead .count { color: var(--muted); font-size: 0.85rem; }
+.list .note-count, .list .empty { margin: 0.2rem 0.3rem 0.8rem; font-size: 0.85rem; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.card { position: relative; }
+.card > .body { display: grid; gap: 0.35rem; padding: 0.8rem 0.9rem; border: 1px solid var(--border); border-radius: 10px; color: var(--fg); text-decoration: none; background: var(--bg); }
+.card > .body:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.card.current > .body { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.card .title { font-weight: 600; line-height: 1.3; }
+.card .summary { color: var(--muted); font-size: 0.86rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card .summary mark { background: var(--warning); color: inherit; }
+.card .meta { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; color: var(--muted); font-size: 0.78rem; }
+.card .meta .flag { padding: 0 0.4rem; border-radius: 999px; background: var(--code-bg); color: var(--fg); }
+.card .meta .flag.changed { background: var(--warning); }
+.card .tags { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.card .tags .tag { font-size: 0.72rem; }
+.card input.pick { position: absolute; top: 0.95rem; right: 0.8rem; z-index: 1; margin: 0; }
+.card:has(input.pick) .title { padding-right: 1.4rem; }
+.list .catchup { margin: 1rem 0.3rem 0; font-size: 0.8rem; }
+.list .bulkbar { position: sticky; bottom: 0.8rem; display: flex; align-items: center; gap: 0.5rem; margin-top: 0.8rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: 0 6px 20px rgba(0,0,0,0.15); font-size: 0.85rem; }
+.list .bulkbar[hidden] { display: none; }
+.list .bulkbar #bulk-count { flex: 1; }
+
+/* In the shell the reader is a column, not the page. */
+.shell .reader main { padding-left: 1.5rem; padding-right: 1.5rem; }
+.shell .reader .readbar .back { display: none; }
+
+/* Narrower: a note page drops the sidebar, then the list; home drops the reader. */
+@media (max-width: 1280px) {
+  body.note .shell { grid-template-columns: 21rem minmax(0, 1fr); }
+  body.note .shell > .sidebar { display: none; }
+  body.note .shell .reader .readbar .back { display: inline; }
+  body.dash .shell { grid-template-columns: 15rem minmax(0, 1fr); }
+  body.dash .shell > .reader { display: none; }
+}
+@media (max-width: 900px) {
+  body.note .shell { grid-template-columns: minmax(0, 1fr); }
+  body.note .shell > .list { display: none; }
+  body.dash .shell { grid-template-columns: minmax(0, 1fr); }
+  body.dash .shell > .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  body.dash .shell > .list { position: static; height: auto; border-right: 0; }
+}
+
 @media print {
   :root {
     color-scheme: light;
@@ -367,6 +451,7 @@ body.note .query-results .result-add:focus, body.note .query-results .result-add
   }
   @page { margin: 16mm 14mm; }
   body { font-size: 11pt; }
+  .shell { display: block; } .shell > .sidebar, .shell > .list { display: none !important; }
   header.site, .stickyhead, .banner, .reviewfoot, [data-nocopy], .comment-add, .comment-form, .comments-panel, #toast, dialog { display: none !important; }
   main { max-width: none; margin: 0; padding: 0; }
   /* Results print under their query; their controls and empty boxes do not. */

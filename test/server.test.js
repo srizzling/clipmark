@@ -612,3 +612,50 @@ test("asset URLs carry the release, so an upgrade never runs a cached old script
   assert.ok(page.includes(`<script src="/vendor/mermaid.min.js"`));
   assert.equal((await fetch(`${base}/assets/app.js?v=${version}`)).status, 200);
 });
+
+test("tags from front matter reach the API, the lists and the page, but not the copy", async () => {
+  await put("tagged/alpha.md", "---\ntags: [zqtag, shared]\n---\n# Alpha tagged\n\nAlpha body words here.\n");
+  await put("tagged/deep/beta.md", "---\ntags:\n  - shared\n---\n# Beta tagged\n\nBeta body.\n");
+  await put("tagged/gamma.md", "# Gamma untagged\n\nNo tags.\n");
+
+  const one = await (await fetch(`${base}/api/notes/tagged/alpha.md`)).json();
+  assert.deepEqual(one.tags, ["zqtag", "shared"]);
+  const tags = (await (await fetch(`${base}/api/tags`)).json()).tags;
+  assert.deepEqual(tags.find((t) => t.tag === "shared"), { tag: "shared", count: 2 });
+  assert.deepEqual((await (await fetch(`${base}/api/review?tag=zqtag`)).json()).notes.map((n) => n.path), ["tagged/alpha.md"]);
+  assert.deepEqual((await (await fetch(`${base}/api/notes?tag=shared`)).json()).notes.map((n) => n.path).sort(), ["tagged/alpha.md", "tagged/deep/beta.md"]);
+  const reviewed = (await (await fetch(`${base}/api/review`)).json()).notes.find((n) => n.path === "tagged/alpha.md");
+  assert.equal(reviewed.summary, "Alpha body words here.");
+  assert.equal(reviewed.words, 6);
+
+  const page = await (await fetch(`${base}/n/tagged/alpha.md`)).text();
+  assert.match(page, /<p class="note-tags" data-nocopy>.*#zqtag/);
+  assert.doesNotMatch(page.slice(page.indexOf('<article id="note"'), page.indexOf("</article>")), /zqtag|<hr>/, "front matter is not in the article");
+  const source = JSON.parse(/<script id="note-source" type="application\/json">([\s\S]*?)<\/script>/.exec(page)[1]);
+  assert.match(source, /^# Alpha tagged/, "nor in the copied Markdown");
+
+  // The tag and folder views list the right notes; a folder counts its subfolders.
+  const byTag = await (await fetch(`${base}/?in=tag:shared`)).text();
+  assert.match(byTag, /Alpha tagged/);
+  assert.match(byTag, /Beta tagged/);
+  assert.doesNotMatch(byTag.slice(byTag.indexOf('<section class="list"')), /Gamma untagged/);
+  const byFolder = await (await fetch(`${base}/?in=folder:tagged`)).text();
+  assert.match(byFolder, /href="\/\?in=folder%3Atagged"[^>]*><span class="label">tagged<\/span><span class="n">3<\/span>/);
+  assert.match(byFolder, /--depth:1[^>]*><span class="label">deep<\/span><span class="n">1<\/span>/);
+});
+
+test("a note page shows its list beside it, with the note marked", async () => {
+  await put("shell/a.md", "# Shell A\n\nfirst\n");
+  await put("shell/b.md", "# Shell B\n\nsecond\n");
+  const { slug } = await (await fetch(`${base}/api/notes/shell/a.md`)).json();
+  const page = await (await fetch(`${base}/${slug}?in=folder:shell`)).text();
+  assert.match(page, /<div class="shell">/);
+  assert.match(page, /<nav class="sidebar"[^>]*data-nocopy/);
+  assert.match(page, /<section class="list"[^>]*data-in="folder:shell"[^>]*data-nocopy/);
+  assert.match(page, /<li class="card current">[\s\S]*?Shell A/);
+  assert.match(page, /Shell B/);
+  assert.match(page, new RegExp(`href="/${slug}\\?in=folder%3Ashell"`), "cards keep the list they came from");
+  assert.match(page, /class="back" href="\/\?in=folder%3Ashell"/);
+  // Without ?in= the list is the note's own review state.
+  assert.match(await (await fetch(`${base}/${slug}`)).text(), /<section class="list"[^>]*data-in="review"/);
+});

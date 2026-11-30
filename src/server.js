@@ -14,7 +14,8 @@ import { render, titleOf } from "./render.js";
 import { Store, isSystem, BadPath, BadSlug, BadComment, BadReview, BadLink, REVIEW_STATES, SLUG_RE, RESERVED } from "./store.js";
 import { digest, slopDigest } from "./comments.js";
 import { resultsDigest, BadResult } from "./results.js";
-import { indexPage, dashboardPage, searchPage, diffPage, notePage, wholePage, editorPage, errorPage } from "./html.js";
+import { tagsOf, normTag } from "./meta.js";
+import { indexPage, dashboardPage, searchPage, diffPage, notePage, wholePage, editorPage, errorPage, sidebar, noteList, viewKey, VIEW_LABEL } from "./html.js";
 import { diffNotes } from "./diff.js";
 import { zip } from "./zip.js";
 
@@ -111,6 +112,53 @@ export function createApp(opts = {}) {
     };
   }
 
+  // ?in= names the list beside a note: a review state, "all", "folder:<dir>"
+  // or "tag:<name>". Anything else falls back to the caller's default.
+  const parseIn = (s) => {
+    if (REVIEW_STATES.includes(s)) return { kind: "state", value: s };
+    if (s === "all") return { kind: "all", value: "all" };
+    const m = /^(tag|folder):(.+)$/.exec(s || "");
+    if (m?.[1] === "tag") return normTag(m[2]) ? { kind: "tag", value: normTag(m[2]) } : null;
+    if (m?.[1] === "folder") return { kind: "folder", value: m[2].replace(/^\/+|\/+$/g, "") };
+    return null;
+  };
+
+  // The sidebar and the card list for one view, or for a search over the queue.
+  async function shellFor({ inParam, q = "", current = null, fallback }) {
+    const notes = await store.listReview();
+    const counts = { review: 0, refining: 0, settled: 0 };
+    const folderCounts = new Map(), tagCounts = new Map();
+    for (const n of notes) {
+      counts[n.state]++;
+      // A folder counts the notes in its subfolders too, as its list shows them.
+      const segs = n.path.split("/").slice(0, -1);
+      for (let i = 1; i <= segs.length; i++) {
+        const dir = segs.slice(0, i).join("/");
+        folderCounts.set(dir, (folderCounts.get(dir) ?? 0) + 1);
+      }
+      for (const t of n.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    }
+    const folders = [...folderCounts].map(([folder, count]) => ({ folder, count })).sort((a, b) => (a.folder < b.folder ? -1 : 1));
+    const tags = [...tagCounts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
+    const view = parseIn(inParam) ?? fallback;
+    let list;
+    if (q.trim()) {
+      const { results } = await store.search(q, { limit: Infinity });
+      const hit = new Map(results.map((r, i) => [r.path, { i, snippet: r.snippet, highlights: r.highlights }]));
+      list = notes.filter((n) => hit.has(n.path)).map((n) => ({ ...n, ...hit.get(n.path) })).sort((a, b) => a.i - b.i);
+    } else {
+      const inFolder = (n) => n.path.startsWith(`${view.value}/`);
+      list = notes.filter((n) => view.kind === "all" || (view.kind === "state" && n.state === view.value)
+        || (view.kind === "tag" && n.tags.includes(view.value)) || (view.kind === "folder" && inFolder(n)));
+    }
+    const label = q.trim() ? `Search: ${q}` : view.kind === "tag" ? `#${view.value}` : view.kind === "folder" ? view.value : VIEW_LABEL[view.value];
+    return {
+      view, title: label, back: q.trim() ? `/?q=${encodeURIComponent(q)}` : `/?in=${encodeURIComponent(viewKey(view))}`,
+      sidebar: sidebar({ siteTitle, counts, total: notes.length, folders, tags, view, q: q.trim() ? q : "" }),
+      list: noteList({ view, q: q.trim() ? q : "", notes: list, current }),
+    };
+  }
+
   async function renderNote(req, res, rel, v, q = "") {
     if (!(await store.exists(rel))) return fail(res, 404, `no note at ${rel}`);
     const series = await seriesFor(rel);
@@ -137,8 +185,13 @@ export function createApp(opts = {}) {
         if (at.length || removed) changes = { total: blocks, blocks: at, removed };
       } catch { /* the reviewed version is gone: just no markers */ }
     }
+    const shell = await shellFor({
+      inParam: new URL(req.url, "http://x").searchParams.get("in"), q, current: rel,
+      fallback: review ? { kind: "state", value: review.state } : { kind: "all", value: "all" },
+    });
     return send(res, 200, notePage({
       siteTitle, note: { ...note, title: titleOf(note.markdown, rel) }, html, versions, viewing: v,
+      tags: tagsOf(note.markdown), shell, back: shell.back,
       publicUrl: publicUrl(req), shortUrl: shortUrl(req, note.slug),
       review, changes, link: store.describeLink(rel, note.markdown), series,
       hits: v || !q ? [] : await store.searchWords(rel, q),
@@ -185,13 +238,8 @@ export function createApp(opts = {}) {
       // ?q= narrows it to the notes that match, best match first.
       if (p === "/" && req.method === "GET") {
         const q = (url.searchParams.get("q") ?? "").slice(0, 200);
-        let notes = await store.listReview();
-        if (q.trim()) {
-          const { results } = await store.search(q, { limit: Infinity });
-          const hit = new Map(results.map((r, i) => [r.path, { i, snippet: r.snippet, highlights: r.highlights }]));
-          notes = notes.filter((n) => hit.has(n.path)).map((n) => ({ ...n, ...hit.get(n.path) })).sort((a, b) => a.i - b.i);
-        }
-        return send(res, 200, dashboardPage({ siteTitle, notes, q }));
+        const shell = await shellFor({ inParam: url.searchParams.get("in"), q, fallback: { kind: "state", value: "review" } });
+        return send(res, 200, dashboardPage({ siteTitle, shell }));
       }
 
       if (p === "/search" && req.method === "GET") {
@@ -305,13 +353,19 @@ export function createApp(opts = {}) {
       }
 
       if (p === "/api/notes" && req.method === "GET") {
-        const list = await store.list();
+        const tag = url.searchParams.get("tag") ? normTag(url.searchParams.get("tag")) : null;
         const notes = [];
-        for (const n of list) {
-          const { markdown } = await store.read(n.path);
-          notes.push(withUrls(req, { ...n, title: titleOf(markdown, n.path), link: store.describeLink(n.path, markdown) }));
+        for (const n of await store.list()) {
+          const ix = await store.indexed(n);
+          if (tag && !ix.meta.tags.includes(tag)) continue;
+          notes.push(withUrls(req, { ...n, title: ix.entry.title, tags: ix.meta.tags, link: store.describeLink(n.path, null, ix.hash) }));
         }
         return json(res, 200, { notes });
+      }
+
+      // Every tag in use, from the notes' front matter, with how many carry it.
+      if (p === "/api/tags" && req.method === "GET") {
+        return json(res, 200, { tags: await store.tagCounts() });
       }
 
       // Search over titles, bodies, paths and slugs. Read-only, so no token.
@@ -328,7 +382,8 @@ export function createApp(opts = {}) {
       if (p === "/api/review" && req.method === "GET") {
         const state = url.searchParams.get("state") || "all";
         if (state !== "all" && !REVIEW_STATES.includes(state)) throw new BadReview(`state must be "all" or one of ${REVIEW_STATES.join(", ")}`);
-        const all = await store.listReview();
+        const tag = url.searchParams.get("tag") ? normTag(url.searchParams.get("tag")) : null;
+        const all = (await store.listReview()).filter((n) => !tag || n.tags.includes(tag));
         const counts = { review: 0, refining: 0, settled: 0 };
         for (const n of all) counts[n.state]++;
         return json(res, 200, { counts, notes: all.filter((n) => state === "all" || n.state === state).map((n) => withUrls(req, n)) });
@@ -475,7 +530,7 @@ export function createApp(opts = {}) {
           if (wantVersions) return json(res, 200, { path: rel, versions });
           const v = url.searchParams.get("v");
           const note = v ? await store.readVersion(rel, v) : await store.read(rel);
-          return json(res, 200, withUrls(req, { ...note, title: titleOf(note.markdown, rel), versions, link: v ? undefined : store.describeLink(rel, note.markdown) }));
+          return json(res, 200, withUrls(req, { ...note, title: titleOf(note.markdown, rel), tags: tagsOf(note.markdown), versions, link: v ? undefined : store.describeLink(rel, note.markdown) }));
         }
         if (req.method === "PUT" || req.method === "POST") {
           if (!authorised(req)) return fail(res, 401, "publish token required", true);

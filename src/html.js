@@ -2,6 +2,7 @@
 // share one header.
 
 import { escapeHtml as h } from "./render.js";
+import { tagColour, stripFrontMatter } from "./meta.js";
 import { createRequire } from "node:module";
 
 // Asset URLs carry the release, so a page from a new release never runs a
@@ -186,66 +187,118 @@ export function searchPage({ siteTitle, q, total, results }) {
 // still needs the reviewer, what they have read and sent back for more work,
 // and what is done. `q` narrows it to the notes a search matched; those rows
 // carry a snippet. Open notes have a checkbox so several can be settled at once.
-export function dashboardPage({ siteTitle, notes, q = "" }) {
-  const by = (state) => notes.filter((n) => n.state === state);
-  const row = (n) => `
-      <li class="${n.changed ? "changed" : ""}">
-        ${n.state === "settled" ? "" : `<input type="checkbox" class="pick" name="path" value="${h(n.path)}" data-open="${n.openComments}" aria-label="Select ${h(n.title)}">`}
-        <div class="main">
-          <a class="title" href="/${h(n.slug)}${q ? `?q=${encodeURIComponent(q)}` : ""}">${h(n.title)}</a>
-          ${n.changed ? `<a class="pill changed" href="/diff/${encodeURI(n.path)}" title="This note was published again after you reviewed it. See what changed.">changed since you read it</a>` : ""}
-          ${n.openComments ? `<span class="pill open" title="Open comments and flags">${n.openComments} open comment${n.openComments === 1 ? "" : "s"}</span>` : ""}
-          ${n.newResults ? `<span class="pill open" title="Query results attached since the last publish">${n.newResults} new result${n.newResults === 1 ? "" : "s"}</span>` : ""}
-          ${linkPills(n, n.link)}
-          <div class="muted mono">${h(n.path)}</div>
-          ${n.snippet ? `<p class="snippet">${marked(n.snippet, n.highlights)}</p>` : ""}
-        </div>
-        <div class="meta muted">
-          ${n.state === "review" ? `updated ${when(n.mtime)}` : `reviewed ${when(n.reviewedAt)}`}
-          ${n.versions > 1 ? ` · <a href="/diff/${encodeURI(n.path)}">diff</a>` : ""}
-        </div>
-      </li>`;
-  const section = (state, empty) => {
-    const list = by(state);
-    return list.length ? `<ul class="queue" data-state="${state}">${list.map(row).join("")}</ul>` : `<p class="muted empty">${q ? "Nothing here matches." : empty}</p>`;
+// ------------------------------------------------------------------ shell
+// Three panes on a wide screen: views, folders and tags; the notes in the
+// chosen view as cards; and the note being read. Narrower screens drop the
+// sidebar, then the list, from a note page (see style.css).
+
+export const VIEW_LABEL = { review: "To review", refining: "Refining", settled: "Settled", all: "All notes" };
+
+// "Just now", "3h ago", "Yesterday", "Mon", "21 Oct": how long ago, briefly.
+export function ago(iso, now = Date.now()) {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const mins = Math.round((now - t) / 60000);
+  const label = mins < 2 ? "Just now" : mins < 60 ? `${mins}m ago` : mins < 24 * 60 ? `${Math.round(mins / 60)}h ago`
+    : mins < 48 * 60 ? "Yesterday" : mins < 7 * 24 * 60 ? new Date(t).toLocaleDateString("en-AU", { weekday: "short" })
+    : new Date(t).toLocaleDateString("en-AU", { day: "numeric", month: "short", ...(now - t > 300 * 86400000 ? { year: "numeric" } : {}) });
+  return `<time datetime="${h(iso)}" title="${h(iso.replace("T", " ").slice(0, 16))}Z">${h(label)}</time>`;
+}
+
+const words = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "")}k words` : `${n} word${n === 1 ? "" : "s"}`);
+
+export function tagChip(tag, href = `/?in=${encodeURIComponent(`tag:${tag}`)}`) {
+  return `<a class="tag t${tagColour(tag)}" href="${h(href)}">#${h(tag)}</a>`;
+}
+
+// The ?in= value for a view, and back.
+export const viewKey = (v) => (v.kind === "state" || v.kind === "all" ? v.value : `${v.kind}:${v.value}`);
+
+export function sidebar({ siteTitle, counts, total, folders, tags, view, q = "" }) {
+  const key = q ? "" : viewKey(view);
+  const item = (k, label, n, extra = "", depth = 0) =>
+    `<li><a href="/?in=${h(encodeURIComponent(k))}"${k === key ? ' class="on" aria-current="page"' : ""}${depth ? ` style="--depth:${depth}"` : ""}>${extra}<span class="label">${h(label)}</span><span class="n">${n}</span></a></li>`;
+  // Nested folders sit under their parent, named by their last segment.
+  const folderItem = (f) => {
+    const segs = f.folder.split("/");
+    return item(`folder:${f.folder}`, segs[segs.length - 1], f.count, "", segs.length - 1);
   };
-  const heading = (state, label) => {
-    const n = by(state).length;
-    return `<h2>${n ? `<input type="checkbox" class="pick-all" data-state="${state}" aria-label="Select every note in ${label}" title="Select all">` : ""}${label} <span class="pill">${n}</span></h2>`;
-  };
-  const settled = by("settled");
-  const body = `
-<main class="dash">
-  <h1>Review</h1>
-  <form class="bigsearch queuefilter" action="/" method="get" role="search">
-    <input type="search" name="q" value="${h(q)}" placeholder="Filter the queue by title, text or path" aria-label="Filter the review queue" autocomplete="off">
-    ${q ? `<a class="btn" href="/">Clear</a>` : ""}
+  return `<nav class="sidebar" aria-label="Notes" data-nocopy>
+  <a class="brand" href="/">${h(siteTitle)}</a>
+  <form class="find" action="/" method="get" role="search">
+    <input type="search" name="q" value="${h(q)}" placeholder="Search notes" aria-label="Search notes" autocomplete="off">
   </form>
-  ${q.trim() ? `<p class="muted" id="filter-summary">${notes.length ? `${notes.length} note${notes.length === 1 ? "" : "s"} in the queue match${notes.length === 1 ? "es" : ""} <strong>${h(q)}</strong>.` : `Nothing in the queue matches <strong>${h(q)}</strong>.`}</p>` : ""}
-  <section>
-    ${heading("review", "To review")}
-    ${section("review", "Nothing waiting on you.")}
-    ${by("review").length && !q.trim() ? `<div class="catchup">
-      <button id="settle-old" type="button" title="Settle every note that has never been reviewed and was last changed before today. Notes changed today stay in the queue.">Settle everything older than today</button>
-      <span class="muted">One-off catch-up for notes that existed before review did.</span>
-    </div>` : ""}
-  </section>
-  <section>
-    ${heading("refining", "Refining")}
-    ${section("refining", "Nothing sent back for more work.")}
-  </section>
-  <details class="settled"${settled.length && (q.trim() || (!by("review").length && !by("refining").length)) ? " open" : ""}>
-    <summary>Settled <span class="pill">${settled.length}</span></summary>
-    ${section("settled", "Nothing settled yet.")}
-  </details>
+  <ul class="views">
+    ${item("review", VIEW_LABEL.review, counts.review, `<span class="dot state-review"></span>`)}
+    ${item("refining", VIEW_LABEL.refining, counts.refining, `<span class="dot state-refining"></span>`)}
+    ${item("settled", VIEW_LABEL.settled, counts.settled, `<span class="dot state-settled"></span>`)}
+    ${item("all", VIEW_LABEL.all, total)}
+  </ul>
+  ${folders.length ? `<p class="group">Folders</p><ul class="folders">${folders.map(folderItem).join("")}</ul>` : ""}
+  ${tags.length ? `<p class="group">Tags</p><ul class="tags">${tags.map((t) => item(`tag:${t.tag}`, `#${t.tag}`, t.count, `<span class="dot t${tagColour(t.tag)}"></span>`)).join("")}</ul>` : ""}
+  <p class="foot"><a href="/all">Archive and export</a> · <a href="/api/notes">API</a></p>
+</nav>`;
+}
+
+// The cards for one view (or a search), with the selected note marked.
+export function noteList({ view, q = "", notes, current = null }) {
+  const key = viewKey(view);
+  const title = q ? "Search" : view.kind === "tag" ? `#${view.value}` : view.kind === "folder" ? view.value : VIEW_LABEL[view.value];
+  const pick = !q && view.kind === "state" && view.value !== "settled";
+  const linkFor = (n) => `/${n.slug}${q ? `?q=${encodeURIComponent(q)}` : `?in=${encodeURIComponent(key)}`}`;
+  const card = (n) => `
+    <li class="card${n.path === current ? " current" : ""}${n.changed ? " changed" : ""}">
+      ${pick ? `<input type="checkbox" class="pick" name="path" value="${h(n.path)}" data-open="${n.openComments}" aria-label="Select ${h(n.title)}">` : ""}
+      <a class="body" href="${h(linkFor(n))}"${n.path === current ? ' aria-current="page"' : ""}>
+        <span class="title">${h(n.title)}</span>
+        ${n.snippet ? `<span class="summary">${marked(n.snippet, n.highlights || [])}</span>` : n.summary ? `<span class="summary">${h(n.summary)}</span>` : ""}
+        <span class="meta">
+          ${view.kind !== "state" || q ? `<span class="dot state-${h(n.state)}" title="${h(VIEW_LABEL[n.state])}"></span>` : ""}
+          ${ago(n.mtime)}${n.words ? `<span class="sep">·</span>${words(n.words)}` : ""}
+          ${n.changed ? `<span class="flag changed" title="Published again since you reviewed it">changed since you read it</span>` : ""}
+          ${n.openComments ? `<span class="flag" title="Open comments and flags">${n.openComments} comment${n.openComments === 1 ? "" : "s"}</span>` : ""}
+          ${n.newResults ? `<span class="flag" title="Query results attached since the last publish">${n.newResults} result${n.newResults === 1 ? "" : "s"}</span>` : ""}
+          ${n.link?.stale ? `<span class="flag changed" title="The published copy is out of date">${h(n.link.label)} out of date</span>` : ""}
+        </span>
+        ${(n.tags || []).length ? `<span class="tags">${n.tags.slice(0, 3).map((t) => `<span class="tag t${tagColour(t)}">#${h(t)}</span>`).join("")}</span>` : ""}
+      </a>
+    </li>`;
+  const empty = q ? `Nothing in the queue matches <strong>${h(q)}</strong>.`
+    : { review: "Nothing waiting on you.", refining: "Nothing sent back for more work.", settled: "Nothing settled yet." }[view.value] || "No notes here.";
+  return `<section class="list" aria-label="${h(title)}" data-in="${h(q ? "" : key)}" data-nocopy>
+  <header class="listhead">
+    ${pick && notes.length ? `<input type="checkbox" class="pick-all" aria-label="Select every note here" title="Select all">` : ""}
+    <h1>${h(title)}</h1>
+    <span class="count">${notes.length}</span>
+  </header>
+  ${q ? `<p class="muted note-count" id="filter-summary">${notes.length ? `${notes.length} note${notes.length === 1 ? "" : "s"} in the queue match${notes.length === 1 ? "es" : ""} <strong>${h(q)}</strong>.` : ""}</p>` : ""}
+  ${notes.length ? `<ul class="cards">${notes.map(card).join("")}</ul>` : `<p class="muted empty">${empty}</p>`}
+  ${!q && view.kind === "state" && view.value === "review" && notes.length ? `<div class="catchup">
+    <button id="settle-old" type="button" class="link" title="Settle every note that has never been reviewed and was last changed before today. Notes changed today stay in the queue.">Settle everything older than today</button>
+  </div>` : ""}
   <div class="bulkbar" id="bulkbar" hidden>
     <span id="bulk-count"></span>
-    <button type="button" class="primary" data-bulk="settle" title="I have read these and they are done.">Settle selected</button>
-    <button type="button" data-bulk="clear">Clear selection</button>
+    <button type="button" class="primary" data-bulk="settle" title="I have read these and they are done.">Settle</button>
+    <button type="button" data-bulk="clear">Clear</button>
   </div>
-</main>
+</section>`;
+}
+
+function shellBody({ sidebar: side, list, reader }) {
+  return `<div class="shell">
+${side}
+${list}
+<div class="reader">
+${reader}
+</div>
+</div>`;
+}
+
+export function dashboardPage({ siteTitle, shell }) {
+  const reader = `<div class="pick-one muted" data-nocopy><p>Choose a note to read.</p></div>`;
+  const body = `${shellBody({ ...shell, reader })}
 <script src="/assets/app.js?v=${V}"></script>`;
-  return layout({ title: q ? `Review: ${q}` : "Review", siteTitle, body, bodyClass: "dash" });
+  return layout({ title: shell.title, siteTitle, body, bodyClass: "dash", header: false });
 }
 
 // The bar at the top of a note: where it stands, and the choices from there.
@@ -349,7 +402,7 @@ function partsNav(note, series) {
     ${go(series.next, "Next →")}</nav>`;
 }
 
-export function notePage({ siteTitle, note, html, versions, viewing, publicUrl, shortUrl, review, changes = null, link = null, hits = [], series = null }) {
+export function notePage({ siteTitle, note, html, versions, viewing, publicUrl, shortUrl, review, changes = null, link = null, hits = [], series = null, tags = [], shell = null, back = "/" }) {
   const path = note.path;
   const enc = encodeURI(path);
   const current = !viewing;
@@ -374,7 +427,7 @@ export function notePage({ siteTitle, note, html, versions, viewing, publicUrl, 
   const body = `
 <div class="stickyhead">
 <header class="readbar" data-nocopy>
-  <a class="back" href="/" title="Back to the review queue" aria-label="Back to the review queue">←</a>
+  <a class="back" href="${h(back)}" title="Back to the list" aria-label="Back to the list">←</a>
   <span class="crumbs" title="${h(path)}">${folder ? `<span class="folder">${h(folder)}</span><span class="sep">/</span>` : ""}<span class="title">${h(note.title)}</span></span>
   <span class="spacer"></span>
   ${current ? reviewBar(note, review, changes) : ""}
@@ -410,15 +463,16 @@ ${partsNav(note, series)}
 </div>
 ${banner}
 <main>
+  ${tags.length ? `<p class="note-tags" data-nocopy>${tags.map((t) => tagChip(t)).join("")}</p>` : ""}
   <article id="note" class="markdown-body" data-path="${h(path)}" data-version="${h(viewing || "")}"${current ? ` data-latest="${h(versions[0]?.id || "")}"` : ""}${hits.length ? ` data-hits="${h(JSON.stringify(hits))}"` : ""}${changes?.blocks.length ? ` data-changes="${h(JSON.stringify({ total: changes.total, blocks: changes.blocks }))}"` : ""}>
 ${html}
   </article>
   ${current ? reviewBar(note, review, null, true) : ""}
 </main>
-<script id="note-source" type="application/json">${JSON.stringify(note.markdown).replace(/</g, "\\u003c")}</script>
+<script id="note-source" type="application/json">${JSON.stringify(stripFrontMatter(note.markdown)).replace(/</g, "\\u003c")}</script>
 <script src="/vendor/mermaid.min.js" async></script>
 <script src="/assets/app.js?v=${V}"></script>`;
-  return layout({ title: note.title, siteTitle, body, bodyClass: "note", header: false });
+  return layout({ title: note.title, siteTitle, body: shell ? shellBody({ ...shell, reader: body }) : body, bodyClass: "note", header: false });
 }
 
 // Every part of a split document on one page, for reading straight through

@@ -5,6 +5,7 @@
 
 import MarkdownIt from "markdown-it";
 import footnote from "markdown-it-footnote";
+import { blankFrontMatter } from "./meta.js";
 
 const ALERTS = {
   // GFM alert  -> panel type understood by Confluence's editor on paste,
@@ -185,13 +186,15 @@ const shared = createRenderer();
 
 // Block tokens for a document, for callers that care where each block sits in
 // the source (the diff view splits a note into its top-level blocks).
+// Front matter is blanked line for line, so it never renders and every
+// block keeps the source line it came from.
 export function parse(markdown) {
-  return shared.parse(markdown, {});
+  return shared.parse(blankFrontMatter(markdown), {});
 }
 
 // `path`, when given, is the note's own path: relative links resolve from its folder.
 export function render(markdown, { path = null } = {}) {
-  return shared.render(markdown, { path });
+  return shared.render(blankFrontMatter(markdown), { path });
 }
 
 // First H1, else the first heading of any level (a part of a split document

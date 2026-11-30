@@ -101,6 +101,21 @@ Changing any of these is a breaking change and needs coordination downstream.
   `search` is a reserved slug. The per-note index in `Store.searchIndex` is keyed
   by modified time and size, so anything that changes a note's text must change
   one of them. Keep `bin/clipmark` and `public/llms.txt` in step.
+- **Tags**: read from front matter at the top of a note (`src/meta.js`; only
+  `tags` is read). `render` and `parse` blank the front matter line for line,
+  never remove it, because comments, query results and the changed-block
+  marks all count source lines or top-level blocks. The note page's copy
+  source drops it. Notes carry `tags` in `/api/notes`, `/api/notes/<path>`,
+  `/api/review` (plus `summary` and `words`) and `/api/search`; `GET /api/tags`
+  and `?tag=` need no token. Lists take title, hash and these from
+  `Store.indexed`, keyed by modified time and size like search. Keep
+  `bin/clipmark` and `public/llms.txt` in step.
+- **Shell**: `/` and every note page are three panes: sidebar, card list,
+  reader. `?in=` names the list (`review`, `refining`, `settled`, `all`,
+  `folder:<dir>`, `tag:<tag>`), and with `?q=` the list is a search of the
+  queue. Sidebar and list are outside the article and `data-nocopy`. The
+  queue tests rely on `<body class="dash">`, the "changed since you read it"
+  flag and the "in the queue match" wording.
 - **`version` in `/healthz` comes from `package.json`**, so the package version
   must match the release tag.
 

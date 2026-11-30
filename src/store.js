@@ -11,6 +11,7 @@ import { locate, paragraphAround } from "./comments.js";
 import { titleOf } from "./render.js";
 import { parseQuery, indexNote, scoreNote } from "./search.js";
 import { splitNote, PART_RE } from "./split.js";
+import { tagsOf, snippetOf, wordsOf } from "./meta.js";
 import { queryBlocks, placeResult, sniffResult, cleanName, parseDelimited, BadResult, RESULT_ID } from "./results.js";
 
 const VERSIONS = ".versions";
@@ -658,19 +659,42 @@ export class Store {
   // comments and slop flags, so the dashboard can say what is still unaddressed.
   async listReview() {
     const out = [];
-    for (const n of await this.list()) {
+    const listed = await this.list();
+    const live = new Set(listed.map((n) => n.path));
+    for (const p of this.searchIndex.keys()) if (!live.has(p)) this.searchIndex.delete(p);
+    for (const n of listed) {
       if (isSystem(n.path)) continue;
-      const { markdown } = await this.read(n.path);
-      const r = this.describeReview(n.path, markdown);
-      const [versions, { comments }, { results }] = await Promise.all([this.versions(n.path), this.loadComments(n.path), this.loadResults(n.path)]);
+      // Title, hash, tags and summary come from the per-note cache, so a list
+      // only reads the notes that changed since it was last drawn.
+      const ix = await this.indexed(n);
+      const r = this.describeReview(n.path, null, ix.hash);
+      const [versions, { comments }, { results }] = await Promise.all([this.versionIds(n.path), this.loadComments(n.path), this.loadResults(n.path)]);
       out.push({
-        ...n, title: titleOf(markdown, n.path), ...r, versions: versions.length, link: this.describeLink(n.path, markdown),
+        ...n, title: ix.entry.title, ...r, versions: versions.length, link: this.describeLink(n.path, null, ix.hash),
+        tags: ix.meta.tags, summary: ix.meta.summary, words: ix.meta.words,
         openComments: comments.filter((c) => c.status === "open").length,
         // Results attached since the last publish: data waiting to be written up.
-        newResults: results.filter((x) => x.version === versions[0]?.id).length,
+        newResults: results.filter((x) => x.version === versions[0]).length,
       });
     }
     return out;
+  }
+
+  // Version ids, newest first, without a stat per file: for counting.
+  async versionIds(rel) {
+    let names;
+    try { names = await fs.readdir(this.versionDir(rel)); } catch { return []; }
+    return names.filter((n) => n.endsWith(".md")).map((n) => n.slice(0, -3)).sort().reverse();
+  }
+
+  // Every tag with how many notes carry it, most used first.
+  async tagCounts() {
+    const counts = new Map();
+    for (const n of await this.list()) {
+      if (isSystem(n.path)) continue;
+      for (const t of (await this.indexed(n)).meta.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
   }
 
   // One-off catch-up for notes that existed before review did: every note that
@@ -757,7 +781,11 @@ export class Store {
     const hit = this.searchIndex.get(n.path);
     if (hit && hit.mtime === n.mtime && hit.size === n.size) return hit;
     const { markdown } = await this.read(n.path);
-    const fresh = { mtime: n.mtime, size: n.size, hash: hashOf(markdown), entry: indexNote(markdown, titleOf(markdown, n.path)) };
+    const fresh = {
+      mtime: n.mtime, size: n.size, hash: hashOf(markdown), entry: indexNote(markdown, titleOf(markdown, n.path)),
+      // What lists show for a note, worked out once per change like the index.
+      meta: { tags: tagsOf(markdown), summary: snippetOf(markdown), words: wordsOf(markdown) },
+    };
     this.searchIndex.set(n.path, fresh);
     return fresh;
   }
@@ -781,7 +809,7 @@ export class Store {
     for (const { n, ix, r } of hits.slice(0, limit)) {
       const { comments } = await this.loadComments(n.path);
       results.push({
-        ...n, title: ix.entry.title, score: r.score, snippet: r.snippet, highlights: r.highlights,
+        ...n, title: ix.entry.title, tags: ix.meta.tags, score: r.score, snippet: r.snippet, highlights: r.highlights,
         ...this.describeReview(n.path, null, ix.hash), link: this.describeLink(n.path, null, ix.hash), openComments: comments.filter((c) => c.status === "open").length,
       });
     }
