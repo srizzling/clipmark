@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { render, titleOf } from "./render.js";
 import { Store, isSystem, BadPath, BadSlug, BadComment, BadReview, BadLink, REVIEW_STATES, SLUG_RE, RESERVED } from "./store.js";
 import { digest, slopDigest } from "./comments.js";
+import { resultsDigest, BadResult } from "./results.js";
 import { indexPage, dashboardPage, searchPage, diffPage, notePage, wholePage, editorPage, errorPage } from "./html.js";
 import { diffNotes } from "./diff.js";
 import { zip } from "./zip.js";
@@ -50,6 +51,10 @@ export function createApp(opts = {}) {
   // document is published with ?split=1 as parts that each render alone.
   const maxNote = opts.maxNote ?? (Number(process.env.MAX_NOTE_MB) || 5) * 1024 * 1024;
   const maxNoteMb = +(maxNote / 1048576).toFixed(2);
+  // A screenshot or a CSV export attached to a query. Bigger than a note can
+  // be, since a full-page screenshot is easily several MB.
+  const maxResult = opts.maxResult ?? (Number(process.env.MAX_RESULT_MB) || 10) * 1024 * 1024;
+  const maxResultMb = +(maxResult / 1048576).toFixed(2);
   const store = new Store(notesDir);
 
   const send = (res, status, body, type = "text/html; charset=utf-8", extra = {}) => {
@@ -69,23 +74,24 @@ export function createApp(opts = {}) {
 
   // Over the limit, keep draining instead of destroying the socket: a reset
   // reaches the client before the 413 does, so all it sees is "connection reset".
-  const readBody = (req) => new Promise((resolve, reject) => {
+  const readBytes = (req, limit = maxBody, what = `${maxBodyMb} MB (MAX_BODY_MB)`) => new Promise((resolve, reject) => {
     const tooLarge = () => {
       req.removeAllListeners("data");
       req.resume();
-      reject(Object.assign(new Error(`body too large: the limit is ${maxBodyMb} MB (MAX_BODY_MB)`), { status: 413 }));
+      reject(Object.assign(new Error(`body too large: the limit is ${what}`), { status: 413 }));
     };
-    if (Number(req.headers["content-length"]) > maxBody) return tooLarge();
+    if (Number(req.headers["content-length"]) > limit) return tooLarge();
     const chunks = [];
     let size = 0;
     req.on("data", (c) => {
       size += c.length;
-      if (size > maxBody) tooLarge();
+      if (size > limit) tooLarge();
       else chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+  const readBody = async (req) => (await readBytes(req)).toString("utf8");
 
   const publicUrl = (req) => publicUrlEnv || `http://${req.headers.host || "localhost"}`;
   const shortUrl = (req, slug) => `${publicUrl(req)}/${slug}`;
@@ -215,7 +221,7 @@ export function createApp(opts = {}) {
       // Machine-readable description of the API, with this deployment's URL.
       if (p === "/llms.txt" && req.method === "GET") {
         const txt = (await fs.readFile(path.join(PUBLIC_DIR, "llms.txt"), "utf8"))
-          .replaceAll("{{PUBLIC_URL}}", publicUrl(req)).replaceAll("{{VERSION}}", pkg.version).replaceAll("{{MAX_BODY_MB}}", maxBodyMb).replaceAll("{{MAX_NOTE_MB}}", maxNoteMb);
+          .replaceAll("{{PUBLIC_URL}}", publicUrl(req)).replaceAll("{{VERSION}}", pkg.version).replaceAll("{{MAX_BODY_MB}}", maxBodyMb).replaceAll("{{MAX_NOTE_MB}}", maxNoteMb).replaceAll("{{MAX_RESULT_MB}}", maxResultMb);
         return send(res, 200, txt, "text/plain; charset=utf-8");
       }
 
@@ -383,6 +389,51 @@ export function createApp(opts = {}) {
         return json(res, 200, { flags });
       }
 
+      // Query results: screenshots and CSV exports attached to KQL blocks.
+      // Open to anyone who can reach the server, like comments: the person
+      // running the queries is the reviewer, and has no publish token.
+      const rs = p.match(/^\/api\/notes\/(.+\.md)\/results(?:\/([A-Za-z0-9_-]+))?$/);
+      if (rs) {
+        const [, rel, id] = rs;
+        if (!(await store.exists(rel))) return fail(res, 404, `no note at ${rel}`, true);
+        const urlOf = (r) => `${publicUrl(req)}/api/notes/${encodeURI(rel)}/results/${r.id}`;
+        if (!id && req.method === "GET") {
+          const out = await store.listResults(rel);
+          if (url.searchParams.get("format") === "md") {
+            const texts = new Map();
+            for (const r of out.results) if (r.kind !== "image") texts.set(r.id, await fs.readFile((await store.resultOf(rel, r.id)).file, "utf8").catch(() => null));
+            return send(res, 200, resultsDigest({ ...out, text: (r) => texts.get(r.id), urlOf }), "text/markdown; charset=utf-8");
+          }
+          return json(res, 200, { ...out, results: out.results.map((r) => ({ ...r, url: urlOf(r) })) });
+        }
+        if (!id && req.method === "POST") {
+          const data = await readBytes(req, maxResult, `${maxResultMb} MB (MAX_RESULT_MB)`);
+          const r = await store.addResult(rel, {
+            block: url.searchParams.get("block"), version: url.searchParams.get("version") || null,
+            name: url.searchParams.get("name") || "", type: req.headers["content-type"] || "", data,
+          });
+          const shown = (await store.listResults(rel)).results.find((x) => x.id === r.id);
+          return json(res, 201, { ...shown, url: urlOf(shown) });
+        }
+        if (id && req.method === "GET") {
+          const r = await store.resultOf(rel, id);
+          const body = await fs.readFile(r.file);
+          const disposition = url.searchParams.has("download") ? "attachment" : "inline";
+          // Served from the site's own origin, so it must never run as a page.
+          return send(res, 200, body, r.kind === "image" ? r.type : `${r.type}; charset=utf-8`, {
+            "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=3600",
+          });
+        }
+        if (id && req.method === "DELETE") {
+          await store.removeResult(rel, id);
+          return json(res, 200, { id, deleted: true });
+        }
+        return fail(res, 405, "method not allowed", true);
+      }
+
       // Review comments. Open to anyone who can reach the server, like reading
       // a note; only publishing and deleting a note need the token.
       const cm = p.match(/^\/api\/notes\/(.+\.md)\/comments(?:\/([A-Za-z0-9_-]+))?$/);
@@ -456,7 +507,7 @@ export function createApp(opts = {}) {
 
       return fail(res, 404, "not found", wantsJson);
     } catch (err) {
-      if (err instanceof BadPath || err instanceof BadSlug || err instanceof BadComment || err instanceof BadReview || err instanceof BadLink || err.status) return fail(res, err.status || 400, err.message, wantsJson);
+      if (err instanceof BadPath || err instanceof BadSlug || err instanceof BadComment || err instanceof BadReview || err instanceof BadLink || err instanceof BadResult || err.status) return fail(res, err.status || 400, err.message, wantsJson);
       if (err.code === "ENOENT") return fail(res, 404, "not found", wantsJson);
       console.error(err);
       return fail(res, 500, "internal error", wantsJson);

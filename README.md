@@ -50,6 +50,14 @@ Publishing is one HTTP request, every change is kept, and there is no database.
   (or `clipmark slop`) also lists every flag across all notes, with the
   original text, its paragraph and the reviewer's reason kept after the
   rewrite, so the examples can be mined for what to stop writing.
+- **Query results.** Every ```` ```kql ```` block on a note gets a drop zone
+  underneath. Paste a screenshot of what the query returned, paste rows copied
+  from a results grid, or drop a CSV export, and it is shown under the query:
+  images as images, CSV and TSV as a table. **Copy for pasting** and the PDF
+  include them. Results are stored beside the note and follow their query when
+  the note is republished. Attaching one sends the note back for more work,
+  like a comment, and an agent reads them all back under their queries with
+  `GET /api/notes/<path>/results?format=md` (or `clipmark results`).
 - **Published copies.** Record where a note is published elsewhere, such as a
   Confluence page: paste the link in the toolbar and it becomes an **Open in
   Confluence** button, on the note, the review queue and `/all`. The site
@@ -103,6 +111,7 @@ Or from a checkout: `npm ci && NOTES_DIR=./notes npm start`.
 | `SITE_TITLE` | `Notes` | header text |
 | `MAX_BODY_MB` | `5` | largest request body accepted; bigger ones get `413`. |
 | `MAX_NOTE_MB` | `5` | largest single note. Rendering takes many times a note's size in memory, so a bigger document must be published with `?split=1`. |
+| `MAX_RESULT_MB` | `10` | largest query result (screenshot or CSV) that can be attached to a note. |
 
 The container runs as `node` (uid 1000); the mounted notes directory has to be
 writable by that user or `/healthz` will report `writable: false`.
@@ -168,6 +177,10 @@ also be published one request at a time.
 | `GET` | `/api/slop` | every slop flag across all notes, quote and feedback kept. `?status=`, `?format=md` groups by pattern |
 | `PATCH` | `/api/notes/<path>/comments/<id>` | JSON `{ status: "resolved" \| "open", resolution? }` |
 | `DELETE` | `/api/notes/<path>/comments/<id>` | remove a comment |
+| `GET` | `/api/notes/<path>/results` | results attached to the note's KQL blocks, each with the block it shows under now. `?format=md` for a digest with each query and its results |
+| `POST` | `/api/notes/<path>/results?block=<n>&name=<file>` | attach a result to the nth KQL block (1-based). Body is the file: PNG, JPEG, GIF, WebP, CSV, TSV, text or JSON. `&version=<id>` says which version `n` counts in |
+| `GET` | `/api/notes/<path>/results/<id>` | the file as attached. `?download=1` to save it |
+| `DELETE` | `/api/notes/<path>/results/<id>` | remove a result |
 | `POST` | `/api/render` | Markdown in, HTML fragment out. Nothing is saved |
 | `GET` | `/<slug>` | rendered page at its short link. `?v=<id>` renders an old version |
 | `GET` | `/n/<path>` | the same page at its long address |
@@ -176,7 +189,7 @@ also be published one request at a time.
 | `GET` | `/healthz` | `{ ok, version, notes, writable, renders }`. `503` when not ok |
 | `GET` | `/llms.txt` | the API described in plain text for agents and tools, with this deployment's URL filled in |
 
-Comments need no token, like reading a note; only publishing and deleting a
+Comments and query results need no token, like reading a note; only publishing and deleting a
 note do. Keep the server on a trusted network.
 
 Paths are relative, may contain folders, and must end in `.md`. Segments may
@@ -194,9 +207,11 @@ clones the article and:
    depending on the **Diagrams** selector;
 2. turns task checkboxes into ☐ / ☑ text, since most editors drop form
    controls;
-3. makes links absolute and inlines same-origin images as data URLs;
-4. strips page furniture (classes, ids, footnote back-links);
-5. writes `text/html` and `text/plain` (the Markdown source) to the clipboard.
+3. puts each query's attached results under it, as an image or a table (the
+   first 200 rows);
+4. makes links absolute and inlines same-origin images as data URLs;
+5. strips page furniture (classes, ids, footnote back-links);
+6. writes `text/html` and `text/plain` (the Markdown source) to the clipboard.
 
 If the page is served over plain `http` from a non-localhost address, the
 browser refuses `navigator.clipboard.write()`. Rich text still works through a
@@ -218,6 +233,9 @@ notes/
   .versions/team/design/
     2026-09-02T09-41-12.318Z.md        every published state, newest last
   .comments/team/design.json           review comments and slop flags for the note
+  .results/team/design.md/
+    index.json                         query results: which KQL block each came from
+    r1.png, r2.csv                     the attached files
 ```
 
 Plain files: `ls` is the history browser of last resort, and `cp` is restore.

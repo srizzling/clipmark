@@ -11,12 +11,14 @@ import { locate, paragraphAround } from "./comments.js";
 import { titleOf } from "./render.js";
 import { parseQuery, indexNote, scoreNote } from "./search.js";
 import { splitNote, PART_RE } from "./split.js";
+import { queryBlocks, placeResult, sniffResult, cleanName, parseDelimited, BadResult, RESULT_ID } from "./results.js";
 
 const VERSIONS = ".versions";
 const COMMENTS = ".comments";
 const SLUGS = ".slugs.json";
 const REVIEWS = ".review.json";
 const LINKS = ".links.json";
+const RESULTS = ".results";
 const VERSION_ID = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}\.[0-9]{3}Z$/;
 const LIMITS = { quote: 4000, body: 5000, context: 200, pattern: 60 };
 export const KINDS = ["comment", "slop"];
@@ -136,6 +138,7 @@ export class Store {
     this.links = new Map();       // path -> { url, hash, version, linkedAt }
     this.linksFile = path.join(this.root, LINKS);
     this.linking = Promise.resolve();
+    this.attaching = Promise.resolve();
   }
 
   async init() {
@@ -445,6 +448,110 @@ export class Store {
     return { path: note.path, latest, comments: shown };
   }
 
+  // Query results live beside the note, like comments: one folder per note
+  // under .results/, holding index.json and the files themselves (r1.png,
+  // r2.csv). Each result keeps the query it was attached to, so where it
+  // belongs *now* is worked out on read, against the current text.
+  resultsDir(rel) { return path.join(this.root, RESULTS, safePath(rel)); }
+
+  async loadResults(rel) {
+    try {
+      return JSON.parse(await fs.readFile(path.join(this.resultsDir(rel), "index.json"), "utf8"));
+    } catch (e) {
+      if (e.code === "ENOENT") return { next: 1, results: [] };
+      throw e;
+    }
+  }
+
+  editResults(rel, fn) {
+    const run = this.attaching.then(async () => {
+      const data = await this.loadResults(rel);
+      const result = await fn(data);
+      const dir = this.resultsDir(rel);
+      await fs.mkdir(dir, { recursive: true });
+      const f = path.join(dir, "index.json");
+      const tmp = `${f}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n");
+      await fs.rename(tmp, f);
+      return result;
+    });
+    this.attaching = run.catch(() => {});
+    return run;
+  }
+
+  // input: { block (1-based KQL block on `version`), version?, name?, type?, data: Buffer }.
+  // Like a comment, a result attached to the current text sends the note back
+  // for more work: it is data the note's author now has to write up.
+  async addResult(rel, { block, version = null, name = "", type = "", data }) {
+    if (!(await this.exists(rel))) throw new BadResult(`no note at ${rel}`, 404);
+    if (version !== null && !VERSION_ID.test(version)) throw new BadResult("bad version id");
+    const latest = (await this.versions(rel))[0]?.id ?? null;
+    version ??= latest;
+    const { markdown } = version && version !== latest ? await this.readVersion(rel, version) : await this.read(rel);
+    const blocks = queryBlocks(markdown);
+    const n = Number(block);
+    if (!blocks.length) throw new BadResult("the note has no KQL blocks to attach results to");
+    if (!Number.isInteger(n) || n < 1 || n > blocks.length) throw new BadResult(`block must be a number from 1 to ${blocks.length}`);
+    const q = blocks[n - 1];
+    const sniffed = sniffResult(data, name, type);
+    const added = await this.editResults(rel, async (idx) => {
+      const id = `r${idx.next++}`;
+      const r = {
+        id, name: cleanName(name, sniffed.ext), kind: sniffed.kind, ext: sniffed.ext, type: sniffed.mime, size: data.length,
+        ...(sniffed.kind === "table" && { rows: Math.max(0, parseDelimited(data.toString("utf8"), sniffed.ext === "tsv" ? "\t" : ",").length - 1) }),
+        query: { block: q.block, heading: q.heading, text: q.query }, version, created: new Date().toISOString(),
+      };
+      await fs.mkdir(this.resultsDir(rel), { recursive: true });
+      await fs.writeFile(path.join(this.resultsDir(rel), `${id}.${r.ext}`), data);
+      idx.results.push(r);
+      return r;
+    });
+    if (!isSystem(rel) && version === latest) {
+      const { markdown: now } = await this.read(rel);
+      if (this.describeReview(rel, now).state !== "refining") await this.setReview(rel, "reviewed");
+    }
+    return added;
+  }
+
+  async removeResult(rel, id) {
+    if (!RESULT_ID.test(id)) throw new BadResult(`no result ${id} on ${rel}`, 404);
+    return this.editResults(rel, async (idx) => {
+      const i = idx.results.findIndex((r) => r.id === id);
+      if (i === -1) throw new BadResult(`no result ${id} on ${rel}`, 404);
+      const [r] = idx.results.splice(i, 1);
+      await fs.rm(path.join(this.resultsDir(rel), `${r.id}.${r.ext}`), { force: true });
+    });
+  }
+
+  // One stored result and where its file is, or a 404.
+  async resultOf(rel, id) {
+    if (!RESULT_ID.test(id)) throw new BadResult(`no result ${id} on ${rel}`, 404);
+    const r = (await this.loadResults(rel)).results.find((x) => x.id === id);
+    if (!r) throw new BadResult(`no result ${id} on ${rel}`, 404);
+    return { ...r, file: path.join(this.resultsDir(rel), `${r.id}.${r.ext}`) };
+  }
+
+  // The note's KQL blocks and every result, placed against `markdown` (the
+  // current text unless a version is being viewed). `block` is where the
+  // result shows now; `located: false` means its query is gone.
+  async listResults(rel, markdown = null) {
+    const [note, latest, { results }] = await Promise.all([
+      markdown === null ? this.read(rel) : { path: safePath(rel), markdown }, this.versions(rel).then((v) => v[0]?.id ?? null), this.loadResults(rel),
+    ]);
+    const queries = queryBlocks(note.markdown);
+    return {
+      path: note.path, latest, queries,
+      results: results.map((r) => {
+        const at = placeResult(queries, { block: r.query.block, heading: r.query.heading, query: r.query.text });
+        return {
+          id: r.id, name: r.name, kind: r.kind, ext: r.ext, type: r.type, size: r.size, rows: r.rows ?? null,
+          version: r.version, stale: r.version !== latest, created: r.created,
+          located: !!at, block: at?.block ?? null, line: at?.line ?? null, query: r.query,
+        };
+      }),
+    };
+  }
+
   // Every slop flag across all notes, for people (or agents) who want to learn
   // from them. Unlike listComments this does not look at the note's current
   // text: the quote is the point, and it outlives the rewrite that removed it.
@@ -555,10 +662,12 @@ export class Store {
       if (isSystem(n.path)) continue;
       const { markdown } = await this.read(n.path);
       const r = this.describeReview(n.path, markdown);
-      const [versions, { comments }] = await Promise.all([this.versions(n.path), this.loadComments(n.path)]);
+      const [versions, { comments }, { results }] = await Promise.all([this.versions(n.path), this.loadComments(n.path), this.loadResults(n.path)]);
       out.push({
         ...n, title: titleOf(markdown, n.path), ...r, versions: versions.length, link: this.describeLink(n.path, markdown),
         openComments: comments.filter((c) => c.status === "open").length,
+        // Results attached since the last publish: data waiting to be written up.
+        newResults: results.filter((x) => x.version === versions[0]?.id).length,
       });
     }
     return out;

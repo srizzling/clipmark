@@ -537,3 +537,66 @@ test("a published-copy link is recorded, shown, and flagged to whoever publishes
   assert.equal((await fetch(`${base}/api/notes/links/missing.md/link`)).status, 404);
   assert.equal((await put("links/new.md", "# New\n")).status, 201);
 });
+
+test("query results attach to KQL blocks, follow them, and send the note back", async () => {
+  const md = "# Q\n\n## K1\n\n```kql\nrequests | take 1\n```\n\n## K2\n\n```kql\ndependencies | count\n```\n";
+  const pub = await (await put("q/results.md", md)).json();
+  const api = `${base}/api/notes/q/results.md/results`;
+  const post = (qs, body, type) => fetch(`${api}?${qs}`, { method: "POST", body, headers: { "Content-Type": type } });
+
+  assert.equal((await post("block=3", "a,b\n1,2\n", "text/csv")).status, 400);
+  assert.equal((await post("block=1&name=x.svg", "<svg/>", "image/svg+xml")).status, 415);
+  assert.equal((await fetch(`${base}/api/notes/nope.md/results`)).status, 404);
+
+  const r = await post(`block=2&version=${pub.version}&name=out.csv`, "\ufeffpod,refused\r\na,3\r\nb,0\r\n", "text/csv");
+  assert.equal(r.status, 201);
+  const csv = await r.json();
+  assert.equal(csv.block, 2);
+  assert.equal(csv.rows, 2);
+  assert.equal(csv.kind, "table");
+  // Like a comment on the current text, it moves the note to refining.
+  assert.equal((await (await fetch(`${base}/api/notes/q/results.md/review`)).json()).state, "refining");
+  const queue = await (await fetch(`${base}/api/review?state=refining`)).json();
+  assert.equal(queue.notes.find((n) => n.path === "q/results.md").newResults, 1);
+
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20)]);
+  const img = await (await post("block=1&name=shot.png", png, "image/png")).json();
+  const got = await fetch(img.url.replace(/^http:\/\/[^/]+/, base));
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get("content-type"), "image/png");
+  assert.equal(got.headers.get("x-content-type-options"), "nosniff");
+  assert.match(got.headers.get("content-security-policy"), /sandbox/);
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
+
+  // Republished with the queries swapped round: results follow their query text.
+  const moved = await (await put("q/results.md", "# Q\n\n## K2\n\n```kql\ndependencies | count\n```\n\n## K1\n\n```kql\nrequests | take 1\n```\n")).json();
+  let list = await (await fetch(api)).json();
+  assert.deepEqual(list.results.map((x) => [x.id, x.block, x.stale]), [[csv.id, 1, true], [img.id, 2, true]]);
+  assert.equal((await (await fetch(`${base}/api/review?state=all`)).json()).notes.find((n) => n.path === "q/results.md").newResults, 0);
+
+  const digest = await (await fetch(`${api}?format=md`)).text();
+  assert.match(digest, /## Query 1 · K2[\s\S]*pod,refused/);
+  assert.match(digest, /Image: http/);
+
+  // The page carries the version to attach against; the results are not in the HTML.
+  const page = await (await fetch(`${base}/n/q/results.md`)).text();
+  assert.match(page, new RegExp(`data-latest="${moved.version}"`));
+
+  assert.equal((await fetch(`${api}/${img.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await fetch(`${api}/${img.id}`)).status, 404);
+  list = await (await fetch(api)).json();
+  assert.equal(list.results.length, 1);
+});
+
+test("query results over MAX_RESULT_MB get a 413", async () => {
+  const own = await mkdtemp(path.join(tmpdir(), "clipmark-res-"));
+  const small = createApp({ notesDir: own, token: TOKEN, maxResult: 64 });
+  const { port } = await small.listen(0, "127.0.0.1");
+  try {
+    const b = `http://127.0.0.1:${port}`;
+    await fetch(`${b}/api/notes/k.md`, { method: "PUT", body: "# K\n\n```kql\nx\n```\n", headers: { Authorization: `Bearer ${TOKEN}` } });
+    const r = await fetch(`${b}/api/notes/k.md/results?block=1&name=a.csv`, { method: "POST", body: "a\n".repeat(100), headers: { "Content-Type": "text/csv" } });
+    assert.equal(r.status, 413);
+    assert.match((await r.json()).error, /MAX_RESULT_MB/);
+  } finally { await small.close(); await rm(own, { recursive: true, force: true }); }
+});

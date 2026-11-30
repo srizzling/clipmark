@@ -18,7 +18,7 @@ npm test       # node --test, across test/*.test.js
 ```
 
 `src/render.js` is the renderer (markdown-it + GFM extras), `src/store.js` the
-notes/versions/slugs/comments store, `src/comments.js` the comment anchoring and digest, `src/server.js` the HTTP API and pages, `src/diff.js` the block-level diff, `src/search.js` the fuzzy matcher and snippets, `src/split.js` the splitter for big documents, `src/html.js`
+notes/versions/slugs/comments store, `src/comments.js` the comment anchoring and digest, `src/server.js` the HTTP API and pages, `src/diff.js` the block-level diff, `src/search.js` the fuzzy matcher and snippets, `src/results.js` the KQL block finder and query-result anchoring, `src/split.js` the splitter for big documents, `src/html.js`
 the templates, `public/app.js` the clipboard and Mermaid code in the browser.
 
 Every async helper called from a route must be `return await`ed, not returned.
@@ -63,10 +63,10 @@ Changing any of these is a breaking change and needs coordination downstream.
   (`action`: `reviewed`, `settle`, `reset`) and `POST /api/review/settle-before`
   need no token, like comments. State is derived (`reviewStateOf` in
   `src/store.js`): a content change after a review means `review` again, so
-  nothing may write review state on publish. The one other writer is
-  `addComment`: a comment on the current text moves a `review` or `settled`
-  note to `refining`. Comments on an old version, resolving, and `_probe/` notes
-  do not. `/` is the queue and `/all` the
+  nothing may write review state on publish. The two other writers are
+  `addComment` and `addResult`: a comment or a query result on the current text
+  moves a `review` or `settled` note to `refining`. Ones on an old version,
+  resolving, removing, and `_probe/` notes do not. `/` is the queue and `/all` the
   archive; `all` and `diff` are reserved slugs. The diff compares rendered
   blocks and old cells are `data-nocopy` so comments only anchor to the new
   side. Notes under `_probe/` (monitor fixtures, republished constantly) are
@@ -75,6 +75,18 @@ Changing any of these is a breaking change and needs coordination downstream.
   highlight by position (`data-changes`); the client paints nothing unless its
   top-level element count matches, so keep that overlay-only too. Keep
   `bin/clipmark` and `public/llms.txt` in step.
+- **Query results**: `GET/POST /api/notes/<path>/results` (`?block=&name=
+  &version=`, raw file body, `?format=md` for the digest) and `GET/DELETE
+  .../results/<id>` need no token, like comments. They attach to ```` ```kql ````
+  and ```` ```kusto ```` fences only (`QUERY_LANGS` in `src/results.js`),
+  numbered from 1 in page order, and are stored under `.results/<path>/`
+  keeping the query text and heading; `placeResult` re-finds the block on read,
+  so nothing is rewritten on publish. Image types come from magic bytes, never
+  the client, and files are served with `nosniff` and a sandbox CSP, since they
+  share the site's origin. On the page the result boxes are `data-nocopy` and
+  `data-results`: comments, search highlights and the changed-block count skip
+  them, and `resultsForCopy` in `public/app.js` turns them back into content
+  for "Copy for pasting". Keep `bin/clipmark` and `public/llms.txt` in step.
 - **Published copies**: `GET/PUT/DELETE /api/notes/<path>/link` and
   `GET /api/links[?stale=1]` need no token. A link is `{ url, label, stale,
   publishedVersion, linkedAt }`; `stale` is derived from the content hash stored

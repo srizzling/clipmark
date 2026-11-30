@@ -377,6 +377,7 @@
   // ---------------------------------------------------------- export html
   async function exportHtml(article, mode) {
     const clone = article.cloneNode(true);
+    resultsForCopy(clone);
     $$("[data-nocopy]", clone).forEach((n) => n.remove());
 
     // Diagrams: image, code, or both. The live <svg> in the article is what
@@ -773,6 +774,8 @@
         try { document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); } catch { /* malformed hash */ }
       }
     });
+    // Not after the diagrams: the attach controls must work if Mermaid never comes.
+    const results = whole ? null : initResults(article);
     const source = whole ? null : JSON.parse($("#note-source")?.textContent ?? '""');
     const modeSel = $("#diagram-mode");
     if (modeSel) {
@@ -784,6 +787,7 @@
       const b = e.currentTarget; b.disabled = true;
       try {
         await within(drawn, 10000);
+        await within(results, 5000);
         const html = await exportHtml(article, modeSel?.value || "image");
         if (await copyRich(html, source ?? article.innerText)) toast("Copied - paste into your editor");
         else toast("Copy failed", true);
@@ -811,6 +815,197 @@
     initChanges(article);
     initFresh(article);
     initReview(article);
+  }
+
+  // ------------------------------------------------------- query results
+  // Under each KQL block: what came back when someone ran it. Paste a
+  // screenshot, drop a file or pick one; it is stored beside the note and an
+  // agent reads it back over the API. The results are page furniture for
+  // comments and the changed-block overlay (data-nocopy), but "Copy for
+  // pasting" and print turn them into an image or a table under the query.
+  const RESULT_ROWS = 200;
+  const KQL = 'pre[data-language="kql"], pre[data-language="kusto"]';
+
+  function parseDelimited(text, sep) {
+    const rows = [];
+    let row = [], cell = "", quoted = false, i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+    const endRow = () => { row.push(cell); rows.push(row); row = []; cell = ""; };
+    for (; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"' && cell === "") quoted = true;
+      else if (ch === sep) { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; endRow(); }
+      else cell += ch;
+    }
+    if (cell !== "" || row.length) endRow();
+    return rows;
+  }
+
+  function initResults(article) {
+    if (article.dataset.latest === undefined || !article.dataset.path) return; // an old version
+    const pres = $$(KQL, article);
+    if (!pres.length) return;
+    const api = `/api/notes/${encodeURI(article.dataset.path)}/results`;
+    const el = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+
+    // One box per block, right after its <pre>, holding the results and the drop zone.
+    const boxes = pres.map((pre, i) => {
+      const box = el("div", "query-results");
+      box.setAttribute("data-results", ""); box.setAttribute("data-nocopy", "");
+      box.dataset.block = String(i + 1);
+      const list = el("div", "result-list");
+      const zone = el("div", "result-add");
+      zone.tabIndex = 0;
+      zone.title = "Click here, then paste a screenshot or copied rows";
+      const pick = el("button", null, "Attach results");
+      pick.type = "button";
+      const input = el("input");
+      input.type = "file"; input.hidden = true; input.multiple = true;
+      input.accept = "image/png,image/jpeg,image/gif,image/webp,.csv,.tsv,.txt,.json";
+      const hint = el("span", "muted", "or click here and paste a screenshot or copied rows, or drop a file");
+      zone.append(pick, " ", hint, input);
+      pick.onclick = (e) => { e.stopPropagation(); input.click(); };
+      zone.onclick = () => zone.focus();
+      input.onchange = () => { upload(box, Array.from(input.files)); input.value = ""; };
+      zone.addEventListener("paste", (e) => {
+        const files = Array.from(e.clipboardData?.files || []);
+        if (files.length) { e.preventDefault(); return upload(box, files); }
+        // Rows copied from a results grid arrive as tab-separated text.
+        const text = e.clipboardData?.getData("text/plain") || "";
+        if (!text.trim()) return toast("Nothing to attach on the clipboard", true);
+        e.preventDefault();
+        const ext = text.includes("\t") ? "tsv" : /,/.test(text) && text.includes("\n") ? "csv" : "txt";
+        upload(box, [new File([text], `pasted.${ext}`, { type: "text/plain" })]);
+      });
+      for (const target of [zone, pre]) {
+        target.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); zone.classList.add("over"); } });
+        target.addEventListener("dragleave", () => zone.classList.remove("over"));
+        target.addEventListener("drop", (e) => {
+          zone.classList.remove("over");
+          const files = Array.from(e.dataTransfer?.files || []);
+          if (!files.length) return;
+          e.preventDefault();
+          upload(box, files);
+        });
+      }
+      box.append(list, zone);
+      pre.after(box);
+      return box;
+    });
+
+    let busy = false;
+    async function upload(box, files) {
+      if (busy) return toast("Still attaching the last one", true);
+      busy = true; box.classList.add("busy");
+      try {
+        for (const f of files) {
+          const q = new URLSearchParams({ block: box.dataset.block, version: article.dataset.latest, name: f.name || "" });
+          const r = await fetch(`${api}?${q}`, { method: "POST", body: f, headers: { "Content-Type": f.type || "application/octet-stream" } });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+        }
+        await load();
+        const moved = await refreshReviewBars();
+        toast(`${files.length === 1 ? "Result" : `${files.length} results`} attached${moved ? ". Moved to Refining" : ""}`);
+      } catch (err) { toast(err.message || String(err), true); }
+      busy = false; box.classList.remove("busy");
+    }
+
+    async function remove(r) {
+      if (!confirm(`Remove ${r.name}?`)) return;
+      try {
+        const res = await fetch(`${api}/${r.id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        await load();
+      } catch (err) { toast(err.message || String(err), true); }
+    }
+
+    async function show(r) {
+      const item = el("figure", `result result-${r.kind}`);
+      item.dataset.name = r.name;
+      const head = el("figcaption", "result-head");
+      const meta = r.kind === "table" ? `${r.rows} row${r.rows === 1 ? "" : "s"}` : `${Math.max(1, Math.round(r.size / 1024))} KB`;
+      head.append(el("strong", null, r.name), " ", el("span", "muted", meta));
+      const dl = el("a", "result-tool", "Download");
+      dl.href = `${r.url}?download=1`;
+      const rm = el("button", "link result-tool", "Remove");
+      rm.type = "button"; rm.onclick = () => remove(r);
+      head.append(" ", dl, " ", rm);
+      item.append(head);
+      if (r.kind === "image") {
+        const img = el("img");
+        img.src = r.url; img.alt = r.name; img.loading = "lazy";
+        item.append(img);
+        return item;
+      }
+      const text = await (await fetch(r.url)).text();
+      if (r.kind === "table") {
+        const rows = parseDelimited(text, r.ext === "tsv" ? "\t" : ",").filter((row) => row.some((c) => c !== ""));
+        const table = el("table");
+        const [header = [], ...body] = rows;
+        const thead = el("thead"), tr = el("tr");
+        header.forEach((c) => tr.append(el("th", null, c)));
+        thead.append(tr);
+        const tbody = el("tbody");
+        for (const row of body.slice(0, RESULT_ROWS)) {
+          const t = el("tr");
+          row.forEach((c) => t.append(el("td", null, c)));
+          tbody.append(t);
+        }
+        table.append(thead, tbody);
+        const wrap = el("div", "result-table");
+        wrap.append(table);
+        item.append(wrap);
+        if (body.length > RESULT_ROWS) item.append(el("p", "result-more", `The first ${RESULT_ROWS} of ${body.length} rows. Download ${r.name} for the rest.`));
+      } else {
+        const pre = el("pre");
+        pre.textContent = text;
+        item.append(pre);
+      }
+      return item;
+    }
+
+    async function load() {
+      const r = await fetch(api, { cache: "no-store" });
+      if (!r.ok) throw new Error(`results did not load: HTTP ${r.status}`);
+      const { results } = await r.json();
+      for (const box of boxes) {
+        const mine = results.filter((x) => x.located && String(x.block) === box.dataset.block);
+        const items = await Promise.all(mine.map((x) => show(x).catch((err) => el("p", "muted", `${x.name}: ${err.message}`))));
+        $(".result-list", box).replaceChildren(...items);
+        box.classList.toggle("has-results", items.length > 0);
+      }
+    }
+    return load().catch((err) => toast(err.message || String(err), true));
+  }
+
+  // In a copy, each result box becomes plain content under its query: the
+  // name, then the image, the table or the text. Buttons and the drop zone go.
+  function resultsForCopy(clone) {
+    for (const box of $$("[data-results]", clone)) {
+      const out = [];
+      for (const item of $$("figure.result", box)) {
+        const p = document.createElement("p");
+        const em = document.createElement("em");
+        em.textContent = `Results: ${item.dataset.name}`;
+        p.append(em);
+        out.push(p);
+        const img = $("img", item), table = $("table", item), pre = $("pre", item), more = $(".result-more", item);
+        if (img) { const ip = document.createElement("p"); img.removeAttribute("loading"); ip.append(img); out.push(ip); }
+        if (table) out.push(table);
+        if (pre) out.push(pre);
+        if (more) out.push(more);
+      }
+      box.replaceWith(...out);
+    }
   }
 
   // ----------------------------------------------------------- pdf export
@@ -892,7 +1087,7 @@
     let info = null;
     try { info = JSON.parse(article.dataset.changes || "null"); } catch { return; }
     if (!info || !(typeof Highlight === "function" && window.CSS && CSS.highlights)) return;
-    const kids = Array.from(article.children);
+    const kids = Array.from(article.children).filter((k) => !k.hasAttribute("data-results"));
     if (kids.length !== info.total) return;
     const box = $("#show-changes");
     const ranges = info.blocks.map((i) => { const r = document.createRange(); r.selectNodeContents(kids[i]); return r; });

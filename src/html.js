@@ -141,6 +141,7 @@ export function searchPage({ siteTitle, q, total, results }) {
           <a class="title" href="/${h(n.slug)}?q=${encodeURIComponent(q)}">${h(n.title)}</a>
           <span class="pill state-${h(n.state)}">${STATE_LABEL[n.state]}</span>
           ${n.openComments ? `<span class="pill open" title="Open comments and flags">${n.openComments} open comment${n.openComments === 1 ? "" : "s"}</span>` : ""}
+          ${n.newResults ? `<span class="pill open" title="Query results attached since the last publish">${n.newResults} new result${n.newResults === 1 ? "" : "s"}</span>` : ""}
           <div class="muted mono">${h(n.path)} · /${h(n.slug)}</div>
           <p class="snippet">${marked(n.snippet, n.highlights)}</p>
         </div>
@@ -176,6 +177,7 @@ export function dashboardPage({ siteTitle, notes, q = "" }) {
           <a class="title" href="/${h(n.slug)}${q ? `?q=${encodeURIComponent(q)}` : ""}">${h(n.title)}</a>
           ${n.changed ? `<a class="pill changed" href="/diff/${encodeURI(n.path)}" title="This note was published again after you reviewed it. See what changed.">changed since you read it</a>` : ""}
           ${n.openComments ? `<span class="pill open" title="Open comments and flags">${n.openComments} open comment${n.openComments === 1 ? "" : "s"}</span>` : ""}
+          ${n.newResults ? `<span class="pill open" title="Query results attached since the last publish">${n.newResults} new result${n.newResults === 1 ? "" : "s"}</span>` : ""}
           ${linkPills(n, n.link)}
           <div class="muted mono">${h(n.path)}</div>
           ${n.snippet ? `<p class="snippet">${marked(n.snippet, n.highlights)}</p>` : ""}

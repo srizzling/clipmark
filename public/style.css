@@ -245,6 +245,21 @@ details.linkbox .pop p { margin: 0.5rem 0 0; font-size: 0.85rem; }
 /* Print and Export PDF: the article and nothing else, always dark on white.
    Without the forced light palette a dark-mode reader prints light text on
    the white page, which is unreadable. */
+/* Query results under a KQL block. */
+.markdown-body .query-results { margin: -0.6rem 0 1rem; }
+.query-results .result { margin: 0.6rem 0 0; padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; }
+.query-results .result-head { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; font-size: 0.85rem; margin-bottom: 0.4rem; }
+.query-results .result-head .result-tool { font-size: 0.8rem; }
+.query-results .result-head a.result-tool { margin-left: auto; }
+.query-results img { max-width: 100%; height: auto; display: block; }
+.query-results .result-table { max-height: 24rem; overflow: auto; }
+.query-results .result-table table { margin: 0; font-size: 0.85rem; }
+.query-results .result-more { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.query-results .result-add { margin-top: 0.4rem; padding: 0.35rem 0.5rem; border: 1px dashed var(--border); border-radius: 6px; font-size: 0.85rem; cursor: text; }
+.query-results .result-add:focus, .query-results .result-add.over { outline: 2px solid var(--accent); border-color: var(--accent); }
+.query-results.busy .result-add { opacity: 0.6; }
+.query-results.has-results .result-add { opacity: 0.75; }
+
 @media print {
   :root {
     color-scheme: light;
@@ -256,6 +271,10 @@ details.linkbox .pop p { margin: 0.5rem 0 0; font-size: 0.85rem; }
   body { font-size: 11pt; }
   header.site, .stickyhead, .banner, .reviewfoot, [data-nocopy], .comment-add, .comment-form, .comments-panel, #toast, dialog { display: none !important; }
   main { max-width: none; margin: 0; padding: 0; }
+  /* Results print under their query; their controls and empty boxes do not. */
+  .query-results.has-results[data-results] { display: block !important; }
+  .query-results .result-add, .query-results .result-tool { display: none !important; }
+  .query-results .result-table { max-height: none; overflow: visible; }
   .markdown-body > :last-child { margin-bottom: 0; }
   .mermaidTooltip { display: none !important; }
   /* Panels, code and table headers keep their backgrounds. */
