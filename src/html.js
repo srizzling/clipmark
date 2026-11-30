@@ -2,6 +2,11 @@
 // share one header.
 
 import { escapeHtml as h } from "./render.js";
+import { createRequire } from "node:module";
+
+// Asset URLs carry the release, so a page from a new release never runs a
+// script or stylesheet the browser cached from the old one.
+const V = encodeURIComponent(createRequire(import.meta.url)("../package.json").version);
 
 export function layout({ title, siteTitle, body, head = "", bodyClass = "", q = "" }) {
   return `<!doctype html>
@@ -10,7 +15,7 @@ export function layout({ title, siteTitle, body, head = "", bodyClass = "", q = 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${h(title)} · ${h(siteTitle)}</title>
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/style.css?v=${V}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23345'/%3E%3Ctext x='8' y='12' font-size='10' text-anchor='middle' fill='white' font-family='sans-serif'%3EM%3C/text%3E%3C/svg%3E">
 ${head}
 </head>
@@ -121,7 +126,7 @@ export function indexPage({ siteTitle, notes, publicUrl, hasToken }) {
     <code>GET /export?path=a.md&amp;path=b.md</code>; <code>/export</code> alone is every note.</p>
   </details>
 </main>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: "All notes", siteTitle, body, bodyClass: "index" });
 }
 
@@ -226,7 +231,7 @@ export function dashboardPage({ siteTitle, notes, q = "" }) {
     <button type="button" data-bulk="clear">Clear selection</button>
   </div>
 </main>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: q ? `Review: ${q}` : "Review", siteTitle, body, bodyClass: "dash" });
 }
 
@@ -310,7 +315,7 @@ ${reviewBar(note, review)}
   ${reviewBar(note, review, null, true)}
 </main>
 <script src="/vendor/mermaid.min.js" async></script>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: `Diff: ${note.title}`, siteTitle, body, bodyClass: "note diffpage" });
 }
 
@@ -387,7 +392,7 @@ ${html}
 </main>
 <script id="note-source" type="application/json">${JSON.stringify(note.markdown).replace(/</g, "\\u003c")}</script>
 <script src="/vendor/mermaid.min.js" async></script>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: note.title, siteTitle, body, bodyClass: "note" });
 }
 
@@ -423,7 +428,7 @@ ${heading}
   </article>
 </main>
 <script src="/vendor/mermaid.min.js" async></script>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: `${note.title} (all parts)`, siteTitle, body, bodyClass: "note whole" });
 }
 
@@ -445,7 +450,7 @@ export function editorPage({ siteTitle, path, markdown, hasToken }) {
   <section id="preview" class="markdown-body"></section>
 </main>
 <script src="/vendor/mermaid.min.js" async></script>
-<script src="/assets/app.js"></script>`;
+<script src="/assets/app.js?v=${V}"></script>`;
   return layout({ title: path ? `Edit ${path}` : "New note", siteTitle, body, bodyClass: "edit" });
 }
 

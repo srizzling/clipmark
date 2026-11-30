@@ -600,3 +600,14 @@ test("query results over MAX_RESULT_MB get a 413", async () => {
     assert.match((await r.json()).error, /MAX_RESULT_MB/);
   } finally { await small.close(); await rm(own, { recursive: true, force: true }); }
 });
+
+test("asset URLs carry the release, so an upgrade never runs a cached old script", async () => {
+  await put("assets-v.md", "# A");
+  const { version } = await (await fetch(`${base}/healthz`)).json();
+  const page = await (await fetch(`${base}/n/assets-v.md`)).text();
+  assert.ok(page.includes(`/assets/app.js?v=${version}`));
+  assert.ok(page.includes(`/assets/style.css?v=${version}`));
+  // The monitor greps for the bundle's path, and app.js finds the tag by prefix.
+  assert.ok(page.includes(`<script src="/vendor/mermaid.min.js"`));
+  assert.equal((await fetch(`${base}/assets/app.js?v=${version}`)).status, 200);
+});
