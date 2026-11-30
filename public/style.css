@@ -260,6 +260,104 @@ details.linkbox .pop p { margin: 0.5rem 0 0; font-size: 0.85rem; }
 .query-results.busy .result-add { opacity: 0.6; }
 .query-results.has-results .result-add { opacity: 0.75; }
 
+/* ------------------------------------------------------------ reading view
+   One quiet line above the note: where it lives, its review state, comments,
+   Copy, and a menu for everything else. It tucks away while scrolling down. */
+body.note { --read: 46rem; }
+body.note main { max-width: var(--read); padding-top: 2rem; }
+body.note .markdown-body { font-size: 1.0625rem; line-height: 1.7; }
+body.note .markdown-body h1 { font-size: 2.1em; line-height: 1.2; border: 0; margin: 0 0 0.8em; letter-spacing: -0.01em; }
+body.note .markdown-body h2 { border: 0; margin-top: 2.2em; letter-spacing: -0.005em; }
+body.note .markdown-body h3 { margin-top: 1.8em; }
+body.note .markdown-body table { display: block; max-width: 100%; overflow-x: auto; font-size: 0.92em; }
+body.note .markdown-body pre { font-size: 0.88em; }
+
+.stickyhead { transition: transform 0.2s ease; }
+.stickyhead.tucked { transform: translateY(-100%); }
+.readbar { display: flex; align-items: center; gap: 0.35rem; padding: 0.45rem 1rem; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+.readbar .back { text-decoration: none; color: var(--muted); font-size: 1.1rem; padding: 0.1rem 0.4rem; border-radius: 6px; }
+.readbar .back:hover { color: var(--fg); background: var(--code-bg); }
+.readbar .crumbs { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.readbar .crumbs .folder { color: var(--muted); }
+.readbar .crumbs .sep { color: var(--muted); margin: 0 0.35rem; }
+.readbar .crumbs .title { font-weight: 600; transition: opacity 0.15s ease; }
+/* The note's own heading is right below; the bar names it once that has scrolled away. */
+.readbar.quiet-title .crumbs .title { opacity: 0; }
+.readbar.quiet-title .crumbs .sep { visibility: hidden; }
+.pill[hidden] { display: none; }
+.readbar .spacer { flex: 1; min-width: 0.5rem; }
+.readbar button, .readbar summary { font-size: 0.85rem; }
+.readbar button.icon, .readbar .menu > summary { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.3rem 0.45rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.readbar button.icon:hover, .readbar .menu > summary:hover, .readbar .menu[open] > summary { color: var(--fg); background: var(--code-bg); }
+.readbar #comment-count { font-size: 0.7rem; }
+
+/* Copy, with its options on the caret beside it. */
+.split { display: inline-flex; align-items: stretch; }
+.split > button.primary { border-radius: 6px 0 0 6px; padding: 0.3rem 0.75rem; }
+.split .copy-menu { display: flex; }
+.split .copy-menu > summary.primary { height: 100%; border-radius: 0 6px 6px 0; background: var(--accent); color: #fff; border-left: 1px solid rgba(255,255,255,0.35); padding: 0.3rem 0.35rem; }
+.split .copy-menu > summary.primary:hover, .split .copy-menu[open] > summary.primary { background: var(--accent); color: #fff; filter: brightness(1.1); }
+
+details.menu { position: relative; }
+details.menu > summary, details.menu summary { list-style: none; }
+details.menu summary::-webkit-details-marker { display: none; }
+details.menu > .pop { position: absolute; right: 0; top: calc(100% + 0.35rem); z-index: 20; min-width: 15rem; max-width: 90vw; padding: 0.35rem; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,0.18); font-size: 0.9rem; }
+details.menu .pop ul { list-style: none; margin: 0; padding: 0; }
+details.menu .pop li > button, details.menu .pop li > a, details.menu .pop > label, details.menu .pop details > summary {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%; box-sizing: border-box; padding: 0.4rem 0.6rem; border: 0; border-radius: 6px;
+  background: transparent; color: var(--fg); text-align: left; text-decoration: none; font: inherit; cursor: pointer; }
+details.menu .pop li > button:hover, details.menu .pop li > a:hover, details.menu .pop > label:hover, details.menu .pop details > summary:hover { background: var(--code-bg); }
+details.menu .pop li > button:disabled { color: var(--muted); cursor: default; }
+details.menu .pop kbd { margin-left: auto; padding: 0 0.35rem; border: 1px solid var(--border); border-radius: 4px; font-size: 0.75rem; color: var(--muted); }
+details.menu .pop .mono { margin-left: auto; }
+details.menu .pop hr { border: 0; border-top: 1px solid var(--border); margin: 0.35rem 0.2rem; }
+details.menu .menu-label { margin: 0.3rem 0.6rem 0.2rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+details.menu .pop details > summary::after { content: "›"; margin-left: auto; color: var(--muted); }
+details.menu .pop details[open] > summary::after { transform: rotate(90deg); }
+/* The link form and version history open inside the menu, not as another popover. */
+details.menu details.linkbox { position: static; }
+details.menu details.linkbox .pop { position: static; width: auto; margin: 0.2rem 0.4rem 0.4rem; padding: 0; border: 0; box-shadow: none; background: transparent; }
+details.menu details.linkbox .linkform { display: flex; gap: 0.35rem; }
+details.menu details.linkbox .linkform input { flex: 1; min-width: 0; }
+details.menu .pop > a.btn, details.menu .pop > .pill { margin: 0.2rem 0.6rem; display: inline-block; }
+details.menu details.history { position: static; }
+details.menu details.history ol { position: static; margin: 0.2rem 0 0.3rem; min-width: 0; max-height: 40vh; border: 0; box-shadow: none; padding: 0 0.6rem 0 2.2rem; font-size: 0.85rem; }
+details.menu details.history .muted { margin-left: auto; }
+
+/* The review state as a chip; its choices open beneath it. */
+.reviewbar.chip { display: block; padding: 0; border: 0; font-size: inherit; }
+.reviewbar.chip > summary .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--muted); }
+.reviewbar.chip.state-review > summary .dot { background: #d4a72c; }
+.reviewbar.chip.state-refining > summary .dot { background: var(--accent); }
+.reviewbar.chip.state-settled > summary .dot { background: #2da44e; }
+.reviewbar.chip .changed-mark { width: 0.4rem; height: 0.4rem; border-radius: 50%; background: #d4a72c; margin-left: -0.15rem; align-self: flex-start; }
+.reviewbar.chip > .pop { width: 21rem; padding: 0.7rem 0.8rem; }
+.reviewbar.chip > .pop p { margin: 0 0 0.6rem; }
+.reviewbar.chip > .pop label { display: flex; gap: 0.4rem; margin-bottom: 0.6rem; }
+.reviewbar.chip .choices { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+
+dialog.searchbox { margin-top: 12vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; width: min(36rem, 90vw); background: var(--bg); color: var(--fg); box-shadow: 0 16px 48px rgba(0,0,0,0.3); }
+dialog.searchbox::backdrop { background: rgba(0,0,0,0.35); }
+dialog.searchbox input { width: 100%; box-sizing: border-box; border: 0; padding: 0.9rem 1.1rem; font-size: 1.05rem; background: transparent; outline: none; }
+
+body.note .parts { font-size: 0.85rem; }
+@media (max-width: 640px) {
+  .readbar .crumbs .folder, .readbar .crumbs .sep { display: none; }
+  body.note main { padding-top: 1.2rem; }
+}
+
+/* Quieter details for reading. */
+details.menu .pop li > button, details.menu .pop li > a { white-space: nowrap; }
+.split .copy-menu > .pop { min-width: 17rem; }
+body.note .markdown-body pre[data-language] { position: relative; }
+body.note .markdown-body pre[data-language]::before { content: attr(data-language); position: absolute; top: 0.45rem; right: 0.7rem; font: 0.7rem/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+body.note .query-results .result-add { border-color: transparent; padding: 0.2rem 0.5rem; }
+body.note .query-results .result-add button { border: 0; background: transparent; color: var(--accent); padding: 0.15rem 0.2rem; font-size: 0.85rem; }
+body.note .query-results .result-add .muted { opacity: 0; transition: opacity 0.15s ease; }
+body.note .query-results .result-add:hover, body.note .query-results .result-add:focus, body.note .query-results .result-add.over { border-color: var(--border); }
+body.note .query-results .result-add:hover .muted, body.note .query-results .result-add:focus .muted, body.note .query-results .result-add.over .muted { opacity: 1; }
+body.note .query-results .result-add:focus, body.note .query-results .result-add.over { border-color: var(--accent); }
+
 @media print {
   :root {
     color-scheme: light;

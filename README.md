@@ -3,12 +3,17 @@
 Markdown notes, rendered and ready to paste.
 
 clipmark serves a folder of Markdown files as a small website. Each page has a
-**Copy for pasting** button that puts the rendered note on the clipboard as
+**Copy** button that puts the rendered note on the clipboard as
 rich text, so it lands in Confluence, Google Docs, Word, Outlook or any other
 rich editor looking the way it looked on the page: headings, tables, code
 blocks, lists, links and diagrams intact.
 
 Publishing is one HTTP request, every change is kept, and there is no database.
+
+A note reads like a document, not an app: one quiet line above it holds the
+review state, comments, **Copy** (its caret holds the copy options) and a `⋯`
+menu for everything else, and it slides away while you scroll down. Press `/`
+or Cmd/Ctrl+K to search from any note.
 
 - **GitHub-flavoured Markdown**: tables, task lists, strikethrough, autolinks,
   footnotes, fenced code, and `> [!NOTE]`-style alerts.
@@ -28,7 +33,7 @@ Publishing is one HTTP request, every change is kept, and there is no database.
 - **Versioned.** Every publish that changes a note keeps the previous copy.
   History is browsable in the UI and the API, and old versions render like
   any other page.
-- **Export PDF.** The button on a note opens the browser's print dialog with
+- **Export PDF.** In a note's `⋯` menu, it opens the browser's print dialog with
   a preview of the note alone: no toolbar, comments or highlights, always dark
   text on white, long code lines wrapped, collapsed sections opened and
   diagrams kept as vector graphics. Choose **Save as PDF**; the file is named
@@ -53,20 +58,21 @@ Publishing is one HTTP request, every change is kept, and there is no database.
 - **Query results.** Every ```` ```kql ```` block on a note gets a drop zone
   underneath. Paste a screenshot of what the query returned, paste rows copied
   from a results grid, or drop a CSV export, and it is shown under the query:
-  images as images, CSV and TSV as a table. **Copy for pasting** and the PDF
+  images as images, CSV and TSV as a table. **Copy** and the PDF
   include them. Results are stored beside the note and follow their query when
   the note is republished. Attaching one sends the note back for more work,
   like a comment, and an agent reads them all back under their queries with
   `GET /api/notes/<path>/results?format=md` (or `clipmark results`).
 - **Published copies.** Record where a note is published elsewhere, such as a
-  Confluence page: paste the link in the toolbar and it becomes an **Open in
-  Confluence** button, on the note, the review queue and `/all`. The site
+  Confluence page: paste the link under **Published copy** in a note's `⋯` menu
+  and it becomes an **Open in Confluence** link there, on the review queue and
+  on `/all`. The site
   remembers which text was published, so when the note changes afterwards the
   link is marked **out of date** with a diff from the version that was
   published. Agents see the same thing in the publish response and from
   `GET /api/links?stale=1` (or `clipmark links stale`). It only notices the
   note changing here; edits made on the other side are not visible.
-- **Search.** A box in every page header searches titles, text, paths and
+- **Search.** A box in the page header (or `/` on a note) searches titles, text, paths and
   short links. Every word must appear, quoted phrases must match as written,
   and small typos in longer words are forgiven. Results show the matching text
   and the review state, and opening one highlights the matches. No index or
@@ -204,7 +210,7 @@ clones the article and:
 
 1. replaces each Mermaid figure with a PNG rendered from its SVG (2x scale,
    white background), the source as a `mermaid` code block, or both,
-   depending on the **Diagrams** selector;
+   depending on the diagram choice under **Copy**'s caret;
 2. turns task checkboxes into ☐ / ☑ text, since most editors drop form
    controls;
 3. puts each query's attached results under it, as an image or a table (the
@@ -221,8 +227,8 @@ rendered image for a native right-click → Copy image instead. Serve over https
 
 Confluence Cloud also converts pasted plain Markdown, and both Cloud and Data
 Center accept Markdown under **Insert → Markup**. The `text/plain` half of the
-clipboard is the raw Markdown for exactly that path; **Copy Markdown** gives
-you only that.
+clipboard is the raw Markdown for exactly that path; **Copy Markdown** (under
+**Copy**'s caret) gives you only that.
 
 ## Layout on disk
 

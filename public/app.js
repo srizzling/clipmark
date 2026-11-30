@@ -746,7 +746,7 @@
       while (part.firstChild) frag.appendChild(document.adoptNode(part.firstChild));
       article.appendChild(frag);
     }
-    status.textContent = `All ${parts.length} parts. Copy for pasting copies them as one document.`;
+    status.textContent = `All ${parts.length} parts. Copy puts them on the clipboard as one document.`;
   }
 
   async function initNote() {
@@ -777,24 +777,30 @@
     // Not after the diagrams: the attach controls must work if Mermaid never comes.
     const results = whole ? null : initResults(article);
     const source = whole ? null : JSON.parse($("#note-source")?.textContent ?? '""');
-    const modeSel = $("#diagram-mode");
-    if (modeSel) {
-      modeSel.value = prefs.get("clipmark.diagramMode") || "image";
-      modeSel.onchange = () => prefs.set("clipmark.diagramMode", modeSel.value);
+    // How diagrams go into the copy: radios in the Copy menu, remembered per browser.
+    const modes = $$('input[name="diagram-mode"]');
+    const saved = prefs.get("clipmark.diagramMode") || "image";
+    for (const r of modes) {
+      r.checked = r.value === saved;
+      r.onchange = () => prefs.set("clipmark.diagramMode", r.value);
     }
+    const diagramMode = () => modes.find((r) => r.checked)?.value || "image";
     const copyRichBtn = $("#copy-rich");
     if (copyRichBtn) copyRichBtn.onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {
         await within(drawn, 10000);
         await within(results, 5000);
-        const html = await exportHtml(article, modeSel?.value || "image");
+        const html = await exportHtml(article, diagramMode());
         if (await copyRich(html, source ?? article.innerText)) toast("Copied - paste into your editor");
         else toast("Copy failed", true);
       } catch (err) { toast(err.message || String(err), true); }
       b.disabled = false;
     };
     initPdf(article, drawn);
+    initMenus();
+    initSearchKey();
+    initReadbar();
     if (whole) { copyRichBtn.disabled = false; return; }
     const copyLinkBtn = $("#copy-link");
     if (copyLinkBtn) copyLinkBtn.onclick = async (e) => {
@@ -866,7 +872,7 @@
       const zone = el("div", "result-add");
       zone.tabIndex = 0;
       zone.title = "Click here, then paste a screenshot or copied rows";
-      const pick = el("button", null, "Attach results");
+      const pick = el("button", null, "+ Attach results");
       pick.type = "button";
       const input = el("input");
       input.type = "file"; input.hidden = true; input.multiple = true;
@@ -1006,6 +1012,76 @@
       }
       box.replaceWith(...out);
     }
+  }
+
+
+  // ------------------------------------------------------------ reading bar
+  // Menus are <details>, so they open without any script. This only closes
+  // them the way menus close: a click outside, Escape, another menu opening,
+  // or choosing an item (radios and the link form stay open while in use).
+  function initMenus() {
+    const menus = $$("details.menu");
+    if (!menus.length) return;
+    const closeAll = (except) => menus.forEach((m) => { if (m !== except && !m.contains(except)) m.open = false; });
+    for (const m of menus) {
+      m.addEventListener("toggle", () => { if (m.open) closeAll(m); });
+      $(".pop", m)?.addEventListener("click", (e) => {
+        const hit = e.target.closest("button, a");
+        if (hit && !hit.closest("form, details.linkbox, details.history > summary, .choices")) m.open = false;
+      });
+    }
+    document.addEventListener("mousedown", (e) => { if (!e.target.closest("details.menu")) closeAll(null); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(null); });
+  }
+
+  // The note page has no site header, so search is a keypress away: "/" or
+  // Cmd/Ctrl+K opens a small box that goes to the search page.
+  function initSearchKey() {
+    let dlg = null;
+    const open = () => {
+      if (!dlg) {
+        dlg = document.createElement("dialog");
+        dlg.className = "searchbox";
+        dlg.innerHTML = `<form action="/search" method="get" role="search"><input type="search" name="q" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></form>`;
+        dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+        document.body.appendChild(dlg);
+      }
+      dlg.showModal();
+      $("input", dlg).focus();
+    };
+    $("#open-search")?.addEventListener("click", open);
+    document.addEventListener("keydown", (e) => {
+      const typing = e.target.closest?.("input, textarea, select, [contenteditable], .result-add");
+      if ((e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
+
+  // Out of the way while reading: the bar slides up as you scroll down and
+  // comes back as soon as you scroll up. It stays while a menu is open.
+  function initReadbar() {
+    const head = $(".stickyhead");
+    const bar = head && $(".readbar", head);
+    if (!bar) return;
+    // Name the note in the bar only once its own first heading is out of view.
+    const h1 = $("#note > h1:first-child");
+    if (h1 && window.IntersectionObserver) {
+      new IntersectionObserver(([e]) => bar.classList.toggle("quiet-title", e.isIntersecting), { rootMargin: "-60px 0px 0px 0px" }).observe(h1);
+    }
+    let last = window.scrollY, ticking = false;
+    window.addEventListener("scroll", () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        const y = window.scrollY;
+        const menuOpen = !!$("details.menu[open]", head);
+        if (y < 80 || y < last - 4 || menuOpen) head.classList.remove("tucked");
+        else if (y > last + 4) head.classList.add("tucked");
+        last = y; ticking = false;
+      });
+    }, { passive: true });
   }
 
   // ----------------------------------------------------------- pdf export

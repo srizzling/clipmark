@@ -285,7 +285,8 @@ test("reviewing a note moves it through the queue and a new publish brings it ba
   assert.match(page, /id="reviewbar"/);
   assert.match(page, /data-action="reviewed"/);
   assert.equal(page.match(/data-action="settle"/g).length, 2, "choices at the top and again after the note");
-  assert.match(page, /<div class="stickyhead">\s*<div class="toolbar"[\s\S]*id="reviewbar"[\s\S]*?<\/div>\s*<\/div>\s*<main>/, "the review bar travels with the toolbar");
+  assert.match(page, /<div class="stickyhead">\s*<header class="readbar"[^>]*>[\s\S]*id="reviewbar"[\s\S]*?<\/header>/, "the review choices travel with the reading bar");
+  assert.doesNotMatch(page, /<header class="site">/, "the note page has no site header");
   assert.ok(page.indexOf("reviewfoot") > page.indexOf("</article>"), "and the last copy sits after the article, outside it");
 
   // No token needed: it is the reviewer's own bookkeeping, like comments.

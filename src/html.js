@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 // script or stylesheet the browser cached from the old one.
 const V = encodeURIComponent(createRequire(import.meta.url)("../package.json").version);
 
-export function layout({ title, siteTitle, body, head = "", bodyClass = "", q = "" }) {
+export function layout({ title, siteTitle, body, head = "", bodyClass = "", q = "", header = true }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -20,7 +20,7 @@ export function layout({ title, siteTitle, body, head = "", bodyClass = "", q = 
 ${head}
 </head>
 <body class="${h(bodyClass)}">
-<header class="site">
+${header ? `<header class="site">
   <a class="brand" href="/">${h(siteTitle)}</a>
   <form class="search" action="/search" method="get" role="search">
     <input type="search" name="q" value="${h(q)}" placeholder="Search notes" aria-label="Search notes" autocomplete="off">
@@ -31,7 +31,7 @@ ${head}
     <a href="/new">New</a>
     <a href="/api/notes">API</a>
   </nav>
-</header>
+</header>` : ""}
 ${body}
 <div id="toast" role="status" aria-live="polite"></div>
 </body>
@@ -48,6 +48,19 @@ function linkPills(n, link) {
 
 // The toolbar control on a note page: open the published copy, and change or
 // remove the link. The form is plain HTML; app.js sends it.
+// Inline SVG: no icon font or extra download, and they follow the text colour.
+const svg = (d, w = 16) => `<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  comment: svg('<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>'),
+  caret: svg('<path d="M4.5 6.5l3.5 3.5 3.5-3.5"/>', 12),
+  more: svg('<circle cx="3.5" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="12.5" cy="8" r=".6" fill="currentColor"/>'),
+};
+
+const DIAGRAM_CHOICES = `<p class="menu-label">Diagrams in the copy</p>
+        <label><input type="radio" name="diagram-mode" value="image" checked> As images</label>
+        <label><input type="radio" name="diagram-mode" value="code"> As Mermaid code</label>
+        <label><input type="radio" name="diagram-mode" value="both"> Both</label>`;
+
 function linkControl(note, link) {
   const enc = encodeURI(note.path);
   const open = link
@@ -261,13 +274,16 @@ function reviewBar(note, review, changes = null, foot = false) {
   ${choices}
 </div>`;
   }
-  return `<div class="reviewbar state-${review.state}" id="reviewbar" data-path="${h(note.path)}" data-nocopy>
-  <span class="badge">${STATE_LABEL[review.state]}</span>
-  <span class="muted">${note_}</span>
-  ${changes ? `<label class="muted" title="Shade the parts of this page that are new or rewritten since you last reviewed it. Text that was removed is only in the diff."><input type="checkbox" id="show-changes" checked> Highlight what changed${changes.blocks.length ? ` (${changes.blocks.length})` : ""}${changes.removed ? `, ${changes.removed} removed` : ""}</label>` : ""}
-  <span class="spacer"></span>
-  ${choices}
-</div>`;
+  // The copy at the top folds into the reading bar as a chip: the state at a
+  // glance, the choices one click away.
+  return `<details class="reviewbar menu chip state-${review.state}" id="reviewbar" data-path="${h(note.path)}" data-nocopy>
+  <summary title="Where this note is in your review"><span class="dot"></span>${STATE_LABEL[review.state]}${changes ? `<span class="changed-mark" title="Changed since you reviewed it"></span>` : ""}</summary>
+  <div class="pop">
+    <p class="muted">${note_}</p>
+    ${changes ? `<label class="muted" title="Shade the parts of this page that are new or rewritten since you last reviewed it. Text that was removed is only in the diff."><input type="checkbox" id="show-changes" checked> Highlight what changed${changes.blocks.length ? ` (${changes.blocks.length})` : ""}${changes.removed ? `, ${changes.removed} removed` : ""}</label>` : ""}
+    <div class="choices">${choices}</div>
+  </div>
+</details>`;
 }
 
 export function diffPage({ siteTitle, note, rows, stats, versions, from, to, review }) {
@@ -339,7 +355,7 @@ export function notePage({ siteTitle, note, html, versions, viewing, publicUrl, 
   const current = !viewing;
   const history = versions.length
     ? `<details class="history">
-        <summary>History <span class="pill">${versions.length}</span></summary>
+        <summary>History <span class="muted">${versions.length} version${versions.length === 1 ? "" : "s"}</span></summary>
         <ol reversed>
           ${versions.map((v) => `<li${viewing === v.id ? ' class="current"' : ""}>
             <a href="/${h(note.slug)}?v=${encodeURIComponent(v.id)}">v${v.n}</a>
@@ -353,35 +369,44 @@ export function notePage({ siteTitle, note, html, versions, viewing, publicUrl, 
     ? `<div class="banner">Viewing version <code>${h(viewing)}</code>. <a href="/${h(note.slug)}">Back to current</a>.</div>`
     : "";
 
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const item = (inner) => `<li>${inner}</li>`;
   const body = `
 <div class="stickyhead">
-<div class="toolbar" data-nocopy>
-  <div class="left">
-    <a class="back" href="/" title="Back to the review queue">←</a>
-    <span class="title">${h(note.title)}</span>
-    <button id="copy-link" class="link mono" data-url="${h(shortUrl)}" title="Copy this note's short link (${h(path)})">/${h(note.slug)}</button>
-  </div>
-  <div class="right">
-    <label class="diagrams">Diagrams
-      <select id="diagram-mode" title="How Mermaid diagrams are placed in the copied content">
-        <option value="image">as image</option>
-        <option value="code">as code</option>
-        <option value="both">image + code</option>
-      </select>
-    </label>
-    <button id="copy-rich" class="primary" title="Copy the rendered note as rich text, ready to paste into an editor">Copy for pasting</button>
-    <button id="copy-md" title="Copy the Markdown source">Copy Markdown</button>
-    <button id="export-pdf" onclick="print()" title="Save the note as a PDF: opens the print dialog with a preview, then choose Save as PDF">Export PDF</button>
-    <button id="toggle-comments" title="Review comments. Select text in the note to add one.">Comments <span id="comment-count" class="pill" hidden></span></button>
-    ${current ? linkControl(note, link) : ""}
-    ${current && versions.length > 1 ? `<a class="btn" href="/diff/${enc}" title="Compare with an earlier version">Diff</a>` : ""}
-    ${current ? `<a class="btn" href="/edit/${enc}">Edit</a>` : ""}
-    <a class="btn" href="/raw/${enc}${viewing ? `?v=${encodeURIComponent(viewing)}` : ""}" title="${h(path)}">Raw</a>
-    ${history}
-  </div>
-</div>
+<header class="readbar" data-nocopy>
+  <a class="back" href="/" title="Back to the review queue" aria-label="Back to the review queue">←</a>
+  <span class="crumbs" title="${h(path)}">${folder ? `<span class="folder">${h(folder)}</span><span class="sep">/</span>` : ""}<span class="title">${h(note.title)}</span></span>
+  <span class="spacer"></span>
+  ${current ? reviewBar(note, review, changes) : ""}
+  <button id="toggle-comments" class="icon" type="button" title="Review comments. Select text in the note to add one." aria-label="Comments">${ICON.comment}<span id="comment-count" class="pill" hidden></span></button>
+  <span class="split">
+    <button id="copy-rich" class="primary" type="button" title="Copy the rendered note as rich text, ready to paste into an editor">Copy</button><details class="menu copy-menu">
+      <summary class="primary" title="Copy options" aria-label="Copy options">${ICON.caret}</summary>
+      <div class="pop">
+        ${DIAGRAM_CHOICES}
+        <hr>
+        <ul>
+          ${item(`<button id="copy-md" type="button">Copy Markdown</button>`)}
+          ${item(`<button id="copy-link" type="button" data-url="${h(shortUrl)}" title="${h(shortUrl)}">Copy link <span class="muted mono">/${h(note.slug)}</span></button>`)}
+        </ul>
+      </div>
+    </details>
+  </span>
+  <details class="menu more">
+    <summary title="More" aria-label="More">${ICON.more}</summary>
+    <div class="pop">
+      <ul>
+        ${item(`<button id="open-search" type="button">Search notes <kbd>/</kbd></button>`)}
+        ${item(`<button id="export-pdf" onclick="print()" type="button" title="Opens the print dialog with a preview; choose Save as PDF">Export PDF</button>`)}
+        ${current && versions.length > 1 ? item(`<a href="/diff/${enc}">Compare versions</a>`) : ""}
+        ${item(`<a href="/raw/${enc}${viewing ? `?v=${encodeURIComponent(viewing)}` : ""}" title="${h(path)}">Markdown source</a>`)}
+      </ul>
+      ${current ? `<hr><p class="menu-label">Published copy</p>${linkControl(note, link)}` : ""}
+      ${history ? `<hr>${history}` : ""}
+    </div>
+  </details>
+</header>
 ${partsNav(note, series)}
-${current ? reviewBar(note, review, changes) : ""}
 </div>
 ${banner}
 <main>
@@ -393,7 +418,7 @@ ${html}
 <script id="note-source" type="application/json">${JSON.stringify(note.markdown).replace(/</g, "\\u003c")}</script>
 <script src="/vendor/mermaid.min.js" async></script>
 <script src="/assets/app.js?v=${V}"></script>`;
-  return layout({ title: note.title, siteTitle, body, bodyClass: "note" });
+  return layout({ title: note.title, siteTitle, body, bodyClass: "note", header: false });
 }
 
 // Every part of a split document on one page, for reading straight through
@@ -402,24 +427,21 @@ ${html}
 export function wholePage({ siteTitle, note, heading, parts }) {
   const body = `
 <div class="stickyhead">
-<div class="toolbar" data-nocopy>
-  <div class="left">
-    <a class="back" href="/${h(note.slug)}" title="Back to the contents">←</a>
-    <span class="title">${h(note.title)}</span>
-    <span class="muted">all ${parts.length} parts</span>
-  </div>
-  <div class="right">
-    <label class="diagrams">Diagrams
-      <select id="diagram-mode" title="How Mermaid diagrams are placed in the copied content">
-        <option value="image">as image</option>
-        <option value="code">as code</option>
-        <option value="both">image + code</option>
-      </select>
-    </label>
-    <button id="copy-rich" class="primary" disabled title="Copy every part as rich text, ready to paste into an editor">Copy for pasting</button>
-    <button id="export-pdf" disabled title="Save every part as one PDF: opens the print dialog with a preview, then choose Save as PDF">Export PDF</button>
-  </div>
-</div>
+<header class="readbar" data-nocopy>
+  <a class="back" href="/${h(note.slug)}" title="Back to the contents" aria-label="Back to the contents">←</a>
+  <span class="crumbs"><span class="title">${h(note.title)}</span><span class="sep"></span><span class="folder">all ${parts.length} parts</span></span>
+  <span class="spacer"></span>
+  <span class="split">
+    <button id="copy-rich" class="primary" type="button" disabled title="Copy every part as rich text, ready to paste into an editor">Copy</button><details class="menu copy-menu">
+      <summary class="primary" title="Copy options" aria-label="Copy options">${ICON.caret}</summary>
+      <div class="pop">${DIAGRAM_CHOICES}</div>
+    </details>
+  </span>
+  <details class="menu more">
+    <summary title="More" aria-label="More">${ICON.more}</summary>
+    <div class="pop"><ul><li><button id="export-pdf" type="button" disabled title="Opens the print dialog with a preview; choose Save as PDF">Export PDF</button></li></ul></div>
+  </details>
+</header>
 <nav class="parts" data-nocopy><span id="whole-status">Loading ${parts.length} parts…</span></nav>
 </div>
 <main>
@@ -429,7 +451,7 @@ ${heading}
 </main>
 <script src="/vendor/mermaid.min.js" async></script>
 <script src="/assets/app.js?v=${V}"></script>`;
-  return layout({ title: `${note.title} (all parts)`, siteTitle, body, bodyClass: "note whole" });
+  return layout({ title: `${note.title} (all parts)`, siteTitle, body, bodyClass: "note whole", header: false });
 }
 
 export function editorPage({ siteTitle, path, markdown, hasToken }) {
